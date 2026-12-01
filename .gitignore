@@ -13,3 +13,6 @@ contracts/out/
 contracts/cache/
 contracts/broadcast/
 contracts/deployments/*.json
+
+# local Brevis bridge build
+circuits/bin/
