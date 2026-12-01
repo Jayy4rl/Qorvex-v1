@@ -1,0 +1,14 @@
+{
+  "name": "qorvex",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Qorvex: curated liquidity on Uniswap v4 with hook-enforced mandates, signed intents, an alpha ledger and EAS passports.",
+  "workspaces": ["packages/sdk", "services", "app"],
+  "scripts": {
+    "abis": "node scripts/export-abis.mjs",
+    "build": "npm run build -w @qorvex/sdk && npm run build -w @qorvex/app",
+    "test": "npm test -w @qorvex/sdk && npm test -w @qorvex/services",
+    "dev:services": "npm run dev -w @qorvex/services",
+    "dev:app": "npm run dev -w @qorvex/app"
+  }
+}

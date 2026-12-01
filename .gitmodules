@@ -1,0 +1,21 @@
+[submodule "contracts/lib/eas-contracts"]
+	path = contracts/lib/eas-contracts
+	url = https://github.com/ethereum-attestation-service/eas-contracts
+[submodule "contracts/lib/forge-std"]
+	path = contracts/lib/forge-std
+	url = https://github.com/foundry-rs/forge-std
+[submodule "contracts/lib/oz-4.8.3"]
+	path = contracts/lib/oz-4.8.3
+	url = https://github.com/OpenZeppelin/openzeppelin-contracts
+[submodule "contracts/lib/oz-upgradeable"]
+	path = contracts/lib/oz-upgradeable
+	url = https://github.com/OpenZeppelin/openzeppelin-contracts-upgradeable
+[submodule "contracts/lib/reactive-lib"]
+	path = contracts/lib/reactive-lib
+	url = https://github.com/Reactive-Network/reactive-lib
+[submodule "contracts/lib/v4-periphery"]
+	path = contracts/lib/v4-periphery
+	url = https://github.com/Uniswap/v4-periphery
+[submodule "contracts/lib/vault-v2"]
+	path = contracts/lib/vault-v2
+	url = https://github.com/morpho-org/vault-v2
