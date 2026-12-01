@@ -1,0 +1,9 @@
+{
+  "name": "@qorvex/contracts",
+  "private": true,
+  "description": "Qorvex smart contracts (Foundry). npm is used only for published Uniswap v3 artifacts used in migration tests.",
+  "devDependencies": {
+    "@uniswap/v3-core": "1.0.1",
+    "@uniswap/v3-periphery": "1.4.4"
+  }
+}

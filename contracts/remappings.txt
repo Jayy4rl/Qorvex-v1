@@ -1,0 +1,13 @@
+forge-std/=lib/forge-std/src/
+@uniswap/v4-core/=lib/v4-periphery/lib/v4-core/
+@uniswap/v4-periphery/=lib/v4-periphery/
+@uniswap/permit2/=lib/v4-periphery/lib/permit2/
+permit2/=lib/v4-periphery/lib/permit2/
+solmate/=lib/v4-periphery/lib/v4-core/lib/solmate/
+@openzeppelin/contracts/=lib/v4-periphery/lib/v4-core/lib/openzeppelin-contracts/contracts/
+@openzeppelin/contracts-upgradeable/=lib/oz-upgradeable/contracts/
+@openzeppelin/contracts@4.8.3/=lib/oz-4.8.3/contracts/
+@eas/=lib/eas-contracts/contracts/
+@morpho/vault-v2/=lib/vault-v2/src/
+@reactive/=lib/reactive-lib/src/
+@chainlink/llo/=lib/chainlink-llo/src/
