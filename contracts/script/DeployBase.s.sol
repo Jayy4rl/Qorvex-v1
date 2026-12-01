@@ -39,7 +39,14 @@ contract DeployBase is Script, QorvexDeployment {
                 governance: deployer,
                 treasury: vm.envAddress("TREASURY"),
                 sentinelOwner: vm.envAddress("SENTINEL_OWNER"),
-                hookDeployer: CREATE2_FACTORY
+                hookDeployer: CREATE2_FACTORY,
+                uniswapXReactor: vm.envOr("UNISWAPX_REACTOR", address(0)),
+                brevisRequest: vm.envOr("BREVIS_REQUEST", address(0)),
+                coinbaseIndexer: vm.envOr("COINBASE_INDEXER", address(0)),
+                coinbaseSchema: vm.envOr("COINBASE_VERIFIED_SCHEMA", bytes32(0)),
+                coinbaseAttester: vm.envOr("COINBASE_ATTESTER", address(0)),
+                panopticPool: vm.envOr("PANOPTIC_POOL", address(0)),
+                panopticSfpm: vm.envOr("PANOPTIC_SFPM", address(0))
             })
         );
 

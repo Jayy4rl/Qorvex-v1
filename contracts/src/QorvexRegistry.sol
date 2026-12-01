@@ -9,6 +9,14 @@ interface IVaultMandateHooks {
     function settleFeesForMandateChange() external returns (bool settled);
 }
 
+interface IMandateVoting {
+    function isBlocked(uint256 changeId) external view returns (bool);
+}
+
+interface IClassModule {
+    function vault() external view returns (address);
+}
+
 /// @title QorvexRegistry
 /// @notice Each vault's mandate, curator, curator signing key and sentinel (PRD §5, §6, §12).
 ///
@@ -49,6 +57,10 @@ contract QorvexRegistry {
 
     ProtocolConfig public immutable config;
     address public factory;
+    /// @notice Depositor voting (PRD §3). Changes depositors object to past the threshold are not applied.
+    IMandateVoting public voting;
+    /// @notice Share-class modules per vault (release 3): 1 senior, 2 junior, 3 verified senior, 4 hedged.
+    mapping(address vault => mapping(uint8 class_ => address)) public classModuleOf;
     address private immutable _deployer;
 
     mapping(address => VaultInfo) public vaultInfo;
@@ -63,6 +75,8 @@ contract QorvexRegistry {
     event ChangeCancelled(uint256 indexed id, address indexed vault);
     event CuratorKeyUpdated(address indexed vault, address key);
     event CuratorReplaced(address indexed vault, address curator, address key);
+    event ChangeBlockedByDepositors(uint256 indexed id, address indexed vault);
+    event ClassModuleSet(address indexed vault, uint8 indexed class_, address module);
 
     error NotFactory();
     error AlreadySet();
@@ -74,6 +88,7 @@ contract QorvexRegistry {
     error SentinelMayOnlyReduceRisk();
     error FeeSettlementRequired();
     error ZeroAddress();
+    error NotClassModule();
 
     constructor(ProtocolConfig _config) {
         config = _config;
@@ -83,6 +98,22 @@ contract QorvexRegistry {
     function setFactory(address f) external {
         if (msg.sender != _deployer || factory != address(0)) revert AlreadySet();
         factory = f;
+    }
+
+    function setVoting(IMandateVoting v) external {
+        if (msg.sender != _deployer || address(voting) != address(0)) revert AlreadySet();
+        voting = v;
+    }
+
+    /// @notice Attach a governance-approved share-class module to a vault. Curator only; set once per class.
+    /// Adding a class never changes the Standard class, so no timelock is needed.
+    function setClassModule(address vault, uint8 class_, address module) external {
+        VaultInfo memory info = _info(vault);
+        if (msg.sender != info.curator) revert NotCurator();
+        if (class_ == 0 || classModuleOf[vault][class_] != address(0)) revert AlreadySet();
+        if (!config.isClassModule(module) || IClassModule(module).vault() != vault) revert NotClassModule();
+        classModuleOf[vault][class_] = module;
+        emit ClassModuleSet(vault, class_, module);
     }
 
     // ------------------------------------------------------------------ views
@@ -160,8 +191,14 @@ contract QorvexRegistry {
         Change storage c = _changes[id];
         if (c.status != ChangeStatus.QUEUED) revert NotQueued();
         if (block.timestamp < c.eta) revert TimelockActive(c.eta);
-        c.status = ChangeStatus.EXECUTED;
         address vault = c.vault;
+        // Depositors who objected past the threshold block mandate changes and curator replacements.
+        if (c.kind != ChangeKind.CURATOR_KEY && address(voting) != address(0) && voting.isBlocked(id)) {
+            c.status = ChangeStatus.VETOED;
+            emit ChangeBlockedByDepositors(id, vault);
+            return;
+        }
+        c.status = ChangeStatus.EXECUTED;
 
         if (c.kind == ChangeKind.MANDATE) {
             Mandate memory m = abi.decode(c.data, (Mandate));

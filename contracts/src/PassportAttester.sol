@@ -56,18 +56,34 @@ contract PassportAttester is IPassportAttester, Ownable2Step {
     mapping(address vault => uint16) public vaultDrawdownBps;
     mapping(address vault => mapping(uint64 epoch => EpochRecord)) internal _records;
 
+    // open passport standard + imported history (release 4)
+    string public constant IMPORT_SCHEMA =
+        "address curator,uint32 epochs,int256 avgAlphaBps,uint16 maxDrawdownBps,uint256 tvl,bytes32 proofRef";
+    bytes32 public immutable importSchemaUID;
+    mapping(address => bool) public isWriter;
+    mapping(address subject => address writer) public externalSubject;
+    address public importer;
+    uint32 public maxImportedEpochs;
+    mapping(address curator => uint32) public importedEpochs;
+
     event EpochAttested(
         address indexed vault, address indexed curator, uint64 indexed epoch, bytes32 uid, EpochStats stats
     );
     event AttestationDeferred(address indexed vault, uint64 indexed epoch);
     event TierChanged(address indexed curator, uint8 fromTier, uint8 toTier);
     event TiersUpdated(uint256 count);
+    event WriterSet(address indexed writer, bool allowed);
+    event ImporterSet(address indexed importer, uint32 maxImportedEpochs);
+    event RecordImported(
+        address indexed curator, uint32 epochs, int256 avgAlphaBps, uint16 maxDrawdownBps, bytes32 proofRef, bytes32 uid
+    );
 
     error NotFactory();
     error NotVault();
     error AlreadySet();
     error InvalidTiers();
     error NothingToBackfill();
+    error NotWriter();
 
     constructor(address governance, IEAS _eas, ISchemaRegistry schemaRegistry, IQorvexRegistry _registry, Tier[] memory tiers)
         Ownable(governance)
@@ -76,6 +92,7 @@ contract PassportAttester is IPassportAttester, Ownable2Step {
         registry = _registry;
         _deployer = msg.sender;
         schemaUID = schemaRegistry.register(SCHEMA, ISchemaResolver(address(0)), false);
+        importSchemaUID = schemaRegistry.register(IMPORT_SCHEMA, ISchemaResolver(address(0)), false);
         _setTiers(tiers);
     }
 
@@ -120,7 +137,80 @@ contract PassportAttester is IPassportAttester, Ownable2Step {
     /// @inheritdoc IPassportAttester
     function attestEpoch(address vault, uint64 epoch, EpochStats calldata stats) external returns (bytes32 uid) {
         if (msg.sender != vault || !isVault[vault]) revert NotVault();
-        address curator = registry.curatorOf(vault);
+        uid = _record(vault, registry.curatorOf(vault), epoch, stats);
+    }
+
+    // ------------------------------------------------------------------ open passport standard (release 4)
+
+    /// @notice Another hook or vault system approved by governance writes its curators' epochs into the same
+    /// passport schema, so one record follows a curator across protocols. `subject` is the writer's vault id.
+    function attestExternal(address curator, address subject, uint64 epoch, EpochStats calldata stats)
+        external
+        returns (bytes32 uid)
+    {
+        if (!isWriter[msg.sender] || isVault[subject]) revert NotWriter();
+        externalSubject[subject] = msg.sender;
+        uid = _record(subject, curator, epoch, stats);
+    }
+
+    /// @notice Historical record proved off-chain (Brevis ZK proof of past Uniswap positions, release 4),
+    /// submitted by the governance-approved importer. Imported epochs are capped by `maxImportedEpochs`.
+    function importRecord(
+        address curator,
+        uint32 epochs,
+        int256 avgAlphaBps,
+        uint16 maxDrawdownBps,
+        uint256 tvl,
+        bytes32 proofRef
+    ) external returns (bytes32 uid) {
+        if (msg.sender != importer) revert NotWriter();
+        Passport storage p = _passports[curator];
+        uint32 room = importedEpochs[curator] >= maxImportedEpochs ? 0 : maxImportedEpochs - importedEpochs[curator];
+        uint32 credited = epochs < room ? epochs : room;
+        importedEpochs[curator] += credited;
+        p.epochs += credited;
+        p.weightedAlphaSum += avgAlphaBps * int256(tvl) * int256(uint256(credited));
+        p.tvlSum += tvl * credited;
+        if (maxDrawdownBps > p.worstDrawdownBps) p.worstDrawdownBps = maxDrawdownBps;
+        bytes memory data = abi.encode(curator, epochs, avgAlphaBps, maxDrawdownBps, tvl, proofRef);
+        try eas.attest(
+            AttestationRequest({
+                schema: importSchemaUID,
+                data: AttestationRequestData({
+                    recipient: curator,
+                    expirationTime: 0,
+                    revocable: false,
+                    refUID: p.lastUid,
+                    data: data,
+                    value: 0
+                })
+            })
+        ) returns (bytes32 u) {
+            uid = u;
+        } catch {}
+        emit RecordImported(curator, credited, avgAlphaBps, maxDrawdownBps, proofRef, uid);
+        uint8 next = _computeTier(p);
+        if (next != p.tier) {
+            emit TierChanged(curator, p.tier, next);
+            p.tier = next;
+        }
+    }
+
+    function setWriter(address writer, bool allowed) external onlyOwner {
+        isWriter[writer] = allowed;
+        emit WriterSet(writer, allowed);
+    }
+
+    function setImporter(address importer_, uint32 maxImported) external onlyOwner {
+        importer = importer_;
+        maxImportedEpochs = maxImported;
+        emit ImporterSet(importer_, maxImported);
+    }
+
+    function _record(address vault, address curator, uint64 epoch, EpochStats calldata stats)
+        internal
+        returns (bytes32 uid)
+    {
         if (!_isCuratorVault(curator, vault)) _curatorVaults[curator].push(vault);
 
         Passport storage p = _passports[curator];

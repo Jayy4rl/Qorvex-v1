@@ -55,6 +55,23 @@ interface IQorvexRegistry {
     function sentinelOf(address vault) external view returns (address);
     function registerVault(address vault, address curator, address curatorKey, address sentinel, Mandate calldata m)
         external;
+    function classModuleOf(address vault, uint8 class_) external view returns (address);
+}
+
+/// @notice Share-class module (release 3): holds Standard shares for a class and issues the class token.
+interface IShareClassModule {
+    function vault() external view returns (address);
+    /// @notice Called by the vault after minting `shares` Standard shares to the module for `receiver`.
+    function onClassDeposit(uint8 class_, address receiver, uint256 shares, address depositor) external;
+    /// @notice Called by the vault: burn `amount` class tokens of `owner_` and transfer the backing Standard
+    /// shares to the vault (escrow for the exit). Returns the Standard shares delivered.
+    function onClassWithdraw(uint8 class_, address owner_, uint256 amount) external returns (uint256 shares);
+}
+
+/// @notice Netting counterparty (release 3 Qorvex filler): pays the vault's rebalance leg off-pool.
+interface IQorvexNettingFiller {
+    /// @dev The vault has sent `amountIn` of `tokenIn`; transfer at least `minOut` of `tokenOut` to msg.sender.
+    function onNettedFill(address tokenIn, uint256 amountIn, address tokenOut, uint256 minOut) external;
 }
 
 interface IPassportAttester {

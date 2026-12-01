@@ -15,6 +15,9 @@ contract IntentVerifier is EIP712 {
         "RebalanceIntent(address vault,bytes32 poolId,int24 tickLower,int24 tickUpper,uint16 maxSlippageBps,uint16 minFeeOutBps,uint64 validAfter,uint64 validUntil,uint256 nonce)"
     );
 
+    /// @notice Optional submitter tip (PRD §10), bound to one intent and paid from the curator's tip escrow.
+    bytes32 public constant TIP_TYPEHASH = keccak256("TipAuthorization(bytes32 intentDigest,uint256 tipShares)");
+
     enum Status {
         VALID,
         BAD_SIGNATURE,
@@ -59,6 +62,19 @@ contract IntentVerifier is EIP712 {
 
     function digest(RebalanceIntent calldata i) public view returns (bytes32) {
         return _hashTypedDataV4(structHash(i));
+    }
+
+    function tipDigest(RebalanceIntent calldata i, uint256 tipShares) public view returns (bytes32) {
+        return _hashTypedDataV4(keccak256(abi.encode(TIP_TYPEHASH, digest(i), tipShares)));
+    }
+
+    /// @notice True when the vault's curator key signed `tipShares` for this exact intent.
+    function checkTip(RebalanceIntent calldata i, uint256 tipShares, bytes calldata tipSignature)
+        external
+        view
+        returns (bool)
+    {
+        return SignatureChecker.isValidSignatureNow(registry.curatorKeyOf(i.vault), tipDigest(i, tipShares), tipSignature);
     }
 
     /// @notice Signature, nonce and validity window, without consuming anything.

@@ -22,11 +22,12 @@ import {Mandate, RebalanceIntent, RemovalPurpose, ShareClass} from "../libraries
 import {AlphaLedger} from "../libraries/AlphaLedger.sol";
 import {Valuation} from "../libraries/Valuation.sol";
 import {RebalanceMath} from "../libraries/RebalanceMath.sol";
-import {IPriceGuard, IQorvexRegistry, IPassportAttester} from "../interfaces/IQorvex.sol";
+import {IPriceGuard, IQorvexRegistry, IPassportAttester, IShareClassModule, IQorvexNettingFiller} from "../interfaces/IQorvex.sol";
 import {IntentVerifier} from "../IntentVerifier.sol";
 import {ProtocolConfig} from "../governance/ProtocolConfig.sol";
 import {QorvexVaultBase} from "./QorvexVaultBase.sol";
 import {QorvexVaultExtension} from "./QorvexVaultExtension.sol";
+import {QorvexVaultFlows} from "./QorvexVaultFlows.sol";
 
 /// @title QorvexVault
 /// @notice One vault per curator strategy (PRD §5, §6). Holds the hook-gated position and idle balances,
@@ -54,6 +55,8 @@ contract QorvexVault is QorvexVaultBase, IUnlockCallback {
     address public immutable extension;
     /// @notice Bond, sentinel, claim and deposit-variant logic; reached by delegatecall from `fallback`.
     address public immutable admin;
+    /// @notice Deposits and withdrawal requests; reached by delegatecall from `fallback`.
+    address public immutable flows;
 
     constructor(
         IPoolManager _poolManager,
@@ -65,10 +68,12 @@ contract QorvexVault is QorvexVaultBase, IUnlockCallback {
         ISignatureTransfer _permit2,
         address _factory,
         address _extension,
-        address _admin
+        address _admin,
+        address _flows
     ) QorvexVaultBase(_poolManager, _registry, _verifier, _guard, _passport, _config, _permit2, _factory) {
         extension = _extension;
         admin = _admin;
+        flows = _flows;
     }
 
     function initialize(PoolKey calldata key, string calldata name_, string calldata symbol_) external initializer {
@@ -94,59 +99,6 @@ contract QorvexVault is QorvexVaultBase, IUnlockCallback {
     // ------------------------------------------------------------------ deposits (PRD §7.2)
 
     // ------------------------------------------------------------------ withdrawals (PRD §7.5)
-
-    /// @notice Withdraw `shares` in kind. Instant when idle covers it (no liquidity) or when the pool
-    /// price is sane; otherwise queued ahead of curator capital. Never reads the oracle.
-    /// @return requestId 0 when paid instantly, otherwise the queue request id (see `claim`).
-    function requestWithdraw(uint256 shares, uint8 shareClass) external nonReentrant returns (uint256 requestId) {
-        return _requestWithdraw(shares, shareClass, msg.sender, 0, 0, 0);
-    }
-
-    /// @notice Extended withdrawal: choose the receiver, minimum amounts and an optional zap to one token
-    /// (zapMode 1 = all token0, 2 = all token1). Zaps are only available on the instant path.
-    function requestWithdraw(
-        uint256 shares,
-        uint8 shareClass,
-        address receiver,
-        uint8 zapMode,
-        uint256 minAmount0,
-        uint256 minAmount1
-    ) external nonReentrant returns (uint256 requestId) {
-        if (zapMode > 2) revert ZeroAmount();
-        requestId = _requestWithdraw(shares, shareClass, receiver, zapMode, minAmount0, minAmount1);
-    }
-
-    function _requestWithdraw(
-        uint256 shares,
-        uint8 shareClass,
-        address receiver,
-        uint8 zapMode,
-        uint256 min0,
-        uint256 min1
-    ) internal returns (uint256 requestId) {
-        if (shareClass != ShareClass.STANDARD) revert UnsupportedShareClass();
-        if (shares == 0) revert ZeroAmount();
-        _transfer(msg.sender, address(this), shares); // escrow
-        bool junior = msg.sender == registry.curatorOf(address(this));
-
-        if (_canExitNow(junior)) {
-            (uint256 out0, uint256 out1) =
-                _redeem(shares, junior ? RemovalPurpose.JUNIOR_EXIT : RemovalPurpose.SENIOR_EXIT, zapMode);
-            if (out0 < min0 || out1 < min1) revert SlippageExceeded();
-            if (out0 > 0) token0.safeTransfer(receiver, out0);
-            if (out1 > 0) token1.safeTransfer(receiver, out1);
-            emit WithdrawInstant(msg.sender, receiver, shares, out0, out1, junior);
-            return 0;
-        }
-        if (zapMode != 0) revert QueuedExitsPayInKind();
-        uint64 batchId = junior ? openJuniorBatch : openSeniorBatch;
-        requestId = nextRequestId++;
-        requests[requestId] = Request(msg.sender, receiver, uint128(shares), batchId, false);
-        batches[batchId].shares += uint128(shares);
-        if (junior) pendingJuniorShares += shares;
-        else pendingSeniorShares += shares;
-        emit WithdrawQueued(requestId, msg.sender, shares, batchId, junior);
-    }
 
     // ------------------------------------------------------------------ signed-intent rebalance (PRD §7.3)
 
@@ -202,8 +154,8 @@ contract QorvexVault is QorvexVaultBase, IUnlockCallback {
     }
 
     function _cbRebalance(bytes memory params) internal returns (bytes memory) {
-        (int24 lower, int24 upper, uint16 slippageBps, uint160 ref, uint16 maxSwapBps) =
-            abi.decode(params, (int24, int24, uint16, uint160, uint16));
+        (int24 lower, int24 upper, uint16 slippageBps, uint160 ref, uint16 maxSwapBps, uint16 minFeeOutBps) =
+            abi.decode(params, (int24, int24, uint16, uint160, uint16, uint16));
         _removeAllToIdle();
 
         uint160 sqrtA = TickMath.getSqrtPriceAtTick(lower);
@@ -212,6 +164,14 @@ contract QorvexVault is QorvexVaultBase, IUnlockCallback {
         (bool zeroForOne, uint256 amountIn) = RebalanceMath.swapToRatio(idle0, idle1, sqrtP, sqrtA, sqrtB);
         uint256 spent;
         uint256 got;
+        // Release 3 netting: the allowlisted filler takes (part of) the swap leg off-pool, paying at least the
+        // reference price plus the intent's rebate floor; only the remainder trades on the venue.
+        address filler = _netFiller();
+        if (amountIn > 0 && filler != address(0)) {
+            uint256 net = _netMax() < amountIn ? _netMax() : amountIn;
+            (spent, got) = _netFill(filler, zeroForOne, net, ref, minFeeOutBps);
+            amountIn -= spent;
+        }
         if (amountIn > 0) {
             PoolKey memory venue = config.swapVenue(_key);
             PoolId vid = venue.toId();
@@ -220,16 +180,19 @@ contract QorvexVault is QorvexVaultBase, IUnlockCallback {
             uint256 depthCap = FullMath.mulDiv(zeroForOne ? rx : ry, maxSwapBps, BPS);
             if (amountIn > depthCap) amountIn = depthCap; // mandate: max swap as a share of pool depth
             if (amountIn > 0) {
-                (spent, got) = _swap(venue, zeroForOne, amountIn, RebalanceMath.priceLimit(vs, zeroForOne, slippageBps));
-                uint256 floorOut = RebalanceMath.minOut(zeroForOne, spent, ref, slippageBps);
-                if (got < floorOut) revert SwapPriceTooLow(got, floorOut);
+                (uint256 sIn, uint256 sOut) =
+                    _swap(venue, zeroForOne, amountIn, RebalanceMath.priceLimit(vs, zeroForOne, slippageBps));
+                uint256 floorOut = RebalanceMath.minOut(zeroForOne, sIn, ref, slippageBps);
+                if (sOut < floorOut) revert SwapPriceTooLow(sOut, floorOut);
                 if (zeroForOne) {
-                    idle0 -= spent;
-                    idle1 += got;
+                    idle0 -= sIn;
+                    idle1 += sOut;
                 } else {
-                    idle1 -= spent;
-                    idle0 += got;
+                    idle1 -= sIn;
+                    idle0 += sOut;
                 }
+                spent += sIn;
+                got += sOut;
             }
         }
 
@@ -246,6 +209,32 @@ contract QorvexVault is QorvexVaultBase, IUnlockCallback {
             liquidity = newL;
         }
         return abi.encode(spent, got, zeroForOne);
+    }
+
+    /// @dev Off-pool fill of `amountIn` with the netting filler. Settles first so removed liquidity sits in the
+    /// vault's balance, sends the input, and requires the output to beat the reference price by the rebate floor.
+    function _netFill(address filler, bool zeroForOne, uint256 amountIn, uint160 ref, uint16 rebateBps)
+        internal
+        returns (uint256 spent, uint256 got)
+    {
+        if (amountIn == 0) return (0, 0);
+        _settle();
+        (IERC20 tIn, IERC20 tOut) = zeroForOne ? (token0, token1) : (token1, token0);
+        uint256 floorOut = FullMath.mulDiv(RebalanceMath.minOut(zeroForOne, amountIn, ref, 0), BPS + rebateBps, BPS);
+        uint256 before = tOut.balanceOf(address(this));
+        tIn.safeTransfer(filler, amountIn);
+        IQorvexNettingFiller(filler).onNettedFill(address(tIn), amountIn, address(tOut), floorOut);
+        got = tOut.balanceOf(address(this)) - before;
+        if (got < floorOut) revert NettedFillShort(got, floorOut);
+        spent = amountIn;
+        if (zeroForOne) {
+            idle0 -= spent;
+            idle1 += got;
+        } else {
+            idle1 -= spent;
+            idle0 += got;
+        }
+        emit NettedFill(filler, zeroForOne, spent, got);
     }
 
     function _cbZap(bytes memory params) internal returns (bytes memory) {
@@ -334,18 +323,25 @@ contract QorvexVault is QorvexVaultBase, IUnlockCallback {
         }
     }
 
+    function _isFlowsSelector(bytes4 s) internal pure returns (bool) {
+        return s == QorvexVaultFlows.deposit.selector || s == QorvexVaultFlows.quoteDeposit.selector
+            || s == QorvexVaultFlows.selfBook.selector
+            || s == 0x0304a6d3 // requestWithdraw(uint256,uint8)
+            || s == 0xa5b1c8ae; // requestWithdraw(uint256,uint8,address,uint8,uint256,uint256)
+    }
+
     function _isExtensionSelector(bytes4 s) internal pure returns (bool) {
-        return s == QorvexVaultExtension.deposit.selector || s == QorvexVaultExtension.quoteDeposit.selector
-            || s == QorvexVaultExtension.selfBook.selector || s == QorvexVaultExtension.executeIntent.selector || s == QorvexVaultExtension.checkpoint.selector
+        return s == QorvexVaultExtension.executeIntent.selector || s == QorvexVaultExtension.checkpoint.selector
             || s == QorvexVaultExtension.executeIntentFromSelf.selector
             || s == QorvexVaultExtension.reportRejectedIntent.selector || s == QorvexVaultExtension.seedBond.selector
-            || s == QorvexVaultExtension.settleFeesForMandateChange.selector;
+            || s == QorvexVaultExtension.settleFeesForMandateChange.selector
+            || s == QorvexVaultExtension.executeIntentWithOptions.selector;
     }
 
     /// @dev Everything not implemented here (checkpoint, bond, sentinel actions) lives in the extension and
     /// runs in this vault's storage context.
     fallback() external {
-        address ext = _isExtensionSelector(msg.sig) ? extension : admin;
+        address ext = _isExtensionSelector(msg.sig) ? extension : _isFlowsSelector(msg.sig) ? flows : admin;
         assembly ("memory-safe") {
             calldatacopy(0, 0, calldatasize())
             let ok := delegatecall(gas(), ext, 0, calldatasize(), 0, 0)
@@ -357,14 +353,6 @@ contract QorvexVault is QorvexVaultBase, IUnlockCallback {
     }
 
     // ------------------------------------------------------------------ shared vault internals (moved from base)
-
-    function _canExitNow(bool junior) internal view returns (bool) {
-        if (junior && pendingSeniorShares != 0) return false;
-        if (liquidity == 0) return true; // idle covers it: no removal, no price exposure
-        Mandate memory m = registry.mandateOf(address(this));
-        (bool ok,,) = guard.spotTwap(_key, config.exitPriceToleranceBps(), m.twapWindow);
-        return ok;
-    }
 
     function _processQueue() internal returns (bool) {
         if (pendingSeniorShares == 0 && pendingJuniorShares == 0) return true;
@@ -410,7 +398,7 @@ contract QorvexVault is QorvexVaultBase, IUnlockCallback {
         _burn(address(this), shares);
     }
 
-    function _rebalance(int24 lower, int24 upper, uint16 slippageBps, uint160 ref, uint16 maxSwapBps)
+    function _rebalance(int24 lower, int24 upper, uint16 slippageBps, uint160 ref, uint16 maxSwapBps, uint16 minFeeOutBps)
         internal
         returns (RebalanceResult memory r)
     {
@@ -419,7 +407,7 @@ contract QorvexVault is QorvexVaultBase, IUnlockCallback {
         uint128 oldL = liquidity;
         (r.valueBefore,) = valuesAt(ref);
         bytes memory ret = poolManager.unlock(
-            abi.encode(ACTION_REBALANCE, abi.encode(lower, upper, slippageBps, ref, maxSwapBps))
+            abi.encode(ACTION_REBALANCE, abi.encode(lower, upper, slippageBps, ref, maxSwapBps, minFeeOutBps))
         );
         (r.swapIn, r.swapOut, r.zeroForOne) = abi.decode(ret, (uint256, uint256, bool));
         (r.valueAfter,) = valuesAt(ref);
@@ -431,17 +419,22 @@ contract QorvexVault is QorvexVaultBase, IUnlockCallback {
     // The extension runs in this vault's context and reaches these through `address(this)` while the
     // transient lock is held; nobody else can call them.
 
+    function selfRedeem(uint256 shares, uint8 purpose, uint8 zapMode) external returns (uint256, uint256) {
+        _onlySelfLocked();
+        return _redeem(shares, purpose, zapMode);
+    }
+
     function selfProcessQueue() external returns (bool) {
         _onlySelfLocked();
         return _processQueue();
     }
 
-    function selfRebalance(int24 lower, int24 upper, uint16 slippageBps, uint160 ref, uint16 maxSwapBps)
+    function selfRebalance(int24 lower, int24 upper, uint16 slippageBps, uint160 ref, uint16 maxSwapBps, uint16 minFeeOutBps)
         external
         returns (RebalanceResult memory)
     {
         _onlySelfLocked();
-        return _rebalance(lower, upper, slippageBps, ref, maxSwapBps);
+        return _rebalance(lower, upper, slippageBps, ref, maxSwapBps, minFeeOutBps);
     }
 
 }

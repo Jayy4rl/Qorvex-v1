@@ -21,7 +21,7 @@ import {Mandate, RebalanceIntent, RemovalPurpose, ShareClass} from "../libraries
 import {AlphaLedger} from "../libraries/AlphaLedger.sol";
 import {Valuation} from "../libraries/Valuation.sol";
 import {RebalanceMath} from "../libraries/RebalanceMath.sol";
-import {IPriceGuard, IQorvexRegistry, IPassportAttester} from "../interfaces/IQorvex.sol";
+import {IPriceGuard, IQorvexRegistry, IPassportAttester, IShareClassModule} from "../interfaces/IQorvex.sol";
 import {IntentVerifier} from "../IntentVerifier.sol";
 import {ProtocolConfig} from "../governance/ProtocolConfig.sol";
 import {CapacityLib} from "../libraries/CapacityLib.sol";
@@ -30,7 +30,7 @@ import {QorvexVaultBase} from "./QorvexVaultBase.sol";
 interface IVaultSelf {
     function executeIntentFromSelf(RebalanceIntent calldata intent, bytes calldata signature) external;
     function selfProcessQueue() external returns (bool);
-    function selfRebalance(int24 lower, int24 upper, uint16 slippageBps, uint160 ref, uint16 maxSwapBps)
+    function selfRebalance(int24 lower, int24 upper, uint16 slippageBps, uint160 ref, uint16 maxSwapBps, uint16 minFeeOutBps)
         external
         returns (QorvexVaultBase.RebalanceResult memory);
     function selfBook(
@@ -145,10 +145,10 @@ contract QorvexVaultExtension is QorvexVaultBase {
         _recomputeCapacity(m, curator);
         uint256 used0;
         uint256 used1;
-        (shares, used0, used1,) = _quoteDeposit(amount0, amount1, 1, ShareClass.STANDARD);
+        (shares, used0, used1,) = IVaultSelf(address(this)).quoteDeposit(amount0, amount1, 1, ShareClass.STANDARD);
         token0.safeTransferFrom(msg.sender, address(this), used0);
         token1.safeTransferFrom(msg.sender, address(this), used1);
-        _book(shares, used0, used1, used0, used1, c.refSqrtPriceX96, address(this), msg.sender);
+        IVaultSelf(address(this)).selfBook(shares, used0, used1, used0, used1, c.refSqrtPriceX96, address(this), msg.sender);
         bondShares += shares;
         emit BondPosted(curator, shares);
     }
@@ -229,6 +229,31 @@ contract QorvexVaultExtension is QorvexVaultBase {
         _executeIntent(intent, signature);
     }
 
+    /// @notice Execute an intent with options: netting against an allowlisted Qorvex filler (the caller), whose
+    /// fill must pay at least the reference price plus the intent's `minFeeOutBps` rebate; and an optional
+    /// submitter tip signed by the curator key for this exact intent, paid from the curator's tip escrow.
+    function executeIntentWithOptions(
+        RebalanceIntent calldata intent,
+        bytes calldata signature,
+        uint256 maxNetIn,
+        uint256 tip,
+        bytes calldata tipSignature
+    ) external nonReentrant {
+        if (maxNetIn > 0) {
+            if (!config.isFiller(msg.sender)) revert NotFiller();
+            _setNet(msg.sender, maxNetIn);
+        }
+        _executeIntent(intent, signature);
+        if (maxNetIn > 0) _setNet(address(0), 0);
+        if (tip > 0) {
+            if (!verifier.checkTip(intent, tip, tipSignature)) revert InvalidTip();
+            uint256 paid = tip > tipShares ? tipShares : tip;
+            tipShares -= paid;
+            _transfer(address(this), msg.sender, paid);
+            emit TipPaid(intent.nonce, msg.sender, paid);
+        }
+    }
+
     /// @dev Self-call target used by `reportRejectedIntent` so a failing intent reverts in isolation.
     function executeIntentFromSelf(RebalanceIntent calldata intent, bytes calldata signature) external nonReentrant {
         if (msg.sender != address(this)) revert OnlySelf();
@@ -238,7 +263,8 @@ contract QorvexVaultExtension is QorvexVaultBase {
     function _executeIntent(RebalanceIntent calldata intent, bytes calldata signature) internal {
         if (intent.vault != address(this) || intent.poolId != PoolId.unwrap(poolId)) revert WrongVault();
         if (block.timestamp < frozenUntil) revert CuratorIsFrozen(frozenUntil);
-        if (intent.minFeeOutBps != 0) revert NettingUnavailable();
+        // A rebate floor only makes sense against a netting counterparty (release 3 Qorvex filler).
+        if (intent.minFeeOutBps != 0 && _netFiller() == address(0)) revert NettingRequired();
         verifier.consume(intent, signature);
 
         Mandate memory m = registry.mandateOf(address(this));
@@ -253,7 +279,9 @@ contract QorvexVaultExtension is QorvexVaultBase {
         if (rebalancesThisEpoch >= m.maxRebalancesPerEpoch) revert EpochRebalanceLimit();
         if (intent.maxSlippageBps > m.priceToleranceBps) revert SlippageAboveMandate();
 
-        RebalanceResult memory r = IVaultSelf(address(this)).selfRebalance(intent.tickLower, intent.tickUpper, intent.maxSlippageBps, c.refSqrtPriceX96, m.maxSwapBpsOfDepth);
+        RebalanceResult memory r = IVaultSelf(address(this)).selfRebalance(
+            intent.tickLower, intent.tickUpper, intent.maxSlippageBps, c.refSqrtPriceX96, m.maxSwapBpsOfDepth, intent.minFeeOutBps
+        );
 
         if (r.movedBps > m.maxMoveBps) revert MoveTooLarge(r.movedBps);
         uint256 epochMoved = uint256(movedBpsThisEpoch) + r.movedBps;
@@ -300,115 +328,4 @@ contract QorvexVaultExtension is QorvexVaultBase {
 
     // ------------------------------------------------------------------ deposits (PRD §7.2)
 
-    /// @notice Pro-rata deposit at the reference price. Takes the vault's own token mix (rounded up), mints
-    /// shares (rounded down), adds the deposit's mix to the HODL basket and checks capacity.
-    function deposit(uint256 amount0Max, uint256 amount1Max, uint256 minShares, uint8 shareClass, address receiver)
-        external
-        nonReentrant
-        returns (uint256 shares, uint256 amount0, uint256 amount1)
-    {
-        uint160 ref;
-        (shares, amount0, amount1, ref) = _quoteDeposit(amount0Max, amount1Max, minShares, shareClass);
-        if (amount0 > 0) token0.safeTransferFrom(msg.sender, address(this), amount0);
-        if (amount1 > 0) token1.safeTransferFrom(msg.sender, address(this), amount1);
-        _book(shares, amount0, amount1, amount0, amount1, ref, receiver, msg.sender);
-    }
-
-    function _quoteDeposit(uint256 amount0Max, uint256 amount1Max, uint256 minShares, uint8 shareClass)
-        internal
-        view
-        returns (uint256 shares, uint256 amount0, uint256 amount1, uint160 ref)
-    {
-        if (shareClass != ShareClass.STANDARD) revert UnsupportedShareClass();
-        Mandate memory m = registry.mandateOf(address(this));
-        IPriceGuard.Consensus memory c = guard.consensus(_key, m.priceToleranceBps, m.twapWindow);
-        if (!c.ok) revert PriceDisagreement(c.reason);
-        ref = c.refSqrtPriceX96;
-        uint256 supply = totalSupply();
-        (uint256 t0, uint256 t1) = totalsAt(ref);
-        if (supply == 0) {
-            (amount0, amount1) = (amount0Max, amount1Max);
-            shares = Valuation.value(amount0, amount1, ref) * shareScale;
-        } else {
-            if (t0 == 0 && t1 == 0) revert VaultEmpty();
-            uint256 s0 = t0 == 0 ? type(uint256).max : FullMath.mulDiv(amount0Max, supply, t0);
-            uint256 s1 = t1 == 0 ? type(uint256).max : FullMath.mulDiv(amount1Max, supply, t1);
-            shares = s0 < s1 ? s0 : s1;
-            amount0 = t0 == 0 ? 0 : FullMath.mulDivRoundingUp(shares, t0, supply);
-            amount1 = t1 == 0 ? 0 : FullMath.mulDivRoundingUp(shares, t1, supply);
-        }
-        if (shares == 0) revert ZeroAmount();
-        if (shares < minShares) revert SlippageExceeded();
-        uint256 tvlBefore = Valuation.value(t0, t1, ref);
-        uint256 tvlAfter = Valuation.value(t0 + amount0, t1 + amount1, ref);
-        if (supply != 0) {
-            uint256 cap = depositCap(tvlBefore);
-            if (tvlAfter > cap) revert CapacityExceeded(tvlAfter, cap);
-        } else if (tvlAfter > m.maxTvl) {
-            revert CapacityExceeded(tvlAfter, m.maxTvl);
-        }
-    }
-
-    /// @dev Credits idle, the HODL basket (equalised so E is unchanged) and mints shares.
-    function _book(
-        uint256 shares,
-        uint256 amount0,
-        uint256 amount1,
-        uint256 mix0,
-        uint256 mix1,
-        uint160 ref,
-        address receiver,
-        address depositor
-    ) internal {
-        uint256 supply = totalSupply();
-        if (supply == 0) {
-            // Fresh (or fully exited) vault: the ledger restarts at E = 1.
-            highWaterMark = ONE;
-            peakAlpha = ONE;
-            epochStartAlpha = ONE;
-            basket0 = mix0;
-            basket1 = mix1;
-            if (mix0 != amount0 || mix1 != amount1) {
-                uint256 dv = Valuation.value(mix0, mix1, ref);
-                uint256 tv = Valuation.value(amount0, amount1, ref);
-                basket0 = AlphaLedger.basketForDeposit(mix0, dv, tv);
-                basket1 = AlphaLedger.basketForDeposit(mix1, dv, tv);
-            }
-        } else {
-            uint256 bv = Valuation.value(basket0, basket1, ref);
-            uint256 target = FullMath.mulDivRoundingUp(bv, shares, supply);
-            uint256 dv = Valuation.value(mix0, mix1, ref);
-            basket0 += AlphaLedger.basketForDeposit(mix0, dv, target);
-            basket1 += AlphaLedger.basketForDeposit(mix1, dv, target);
-        }
-        idle0 += amount0;
-        idle1 += amount1;
-        _mint(receiver, shares);
-        (uint256 t0, uint256 t1) = totalsAt(ref);
-        emit Deposited(depositor, receiver, shares, amount0, amount1, Valuation.value(t0, t1, ref));
-    }
-
-    function selfBook(
-        uint256 shares,
-        uint256 amount0,
-        uint256 amount1,
-        uint256 mix0,
-        uint256 mix1,
-        uint160 ref,
-        address receiver,
-        address depositor
-    ) external {
-        _onlySelfLocked();
-        _book(shares, amount0, amount1, mix0, mix1, ref, receiver, depositor);
-    }
-
-    /// @notice Preview a pro-rata deposit: shares minted and exact token amounts taken, at the reference price.
-    /// Reverts with the same errors `deposit` would (price disagreement, capacity, slippage).
-    function quoteDeposit(uint256 amount0Max, uint256 amount1Max, uint256 minShares, uint8 shareClass)
-        external
-        view
-        returns (uint256 shares, uint256 amount0, uint256 amount1, uint160 refSqrtPriceX96)
-    {
-        return _quoteDeposit(amount0Max, amount1Max, minShares, shareClass);
-    }
 }

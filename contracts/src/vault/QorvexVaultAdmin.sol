@@ -21,7 +21,7 @@ import {Mandate, RebalanceIntent, RemovalPurpose, ShareClass} from "../libraries
 import {AlphaLedger} from "../libraries/AlphaLedger.sol";
 import {Valuation} from "../libraries/Valuation.sol";
 import {RebalanceMath} from "../libraries/RebalanceMath.sol";
-import {IPriceGuard, IQorvexRegistry, IPassportAttester} from "../interfaces/IQorvex.sol";
+import {IPriceGuard, IQorvexRegistry, IPassportAttester, IShareClassModule} from "../interfaces/IQorvex.sol";
 import {IntentVerifier} from "../IntentVerifier.sol";
 import {ProtocolConfig} from "../governance/ProtocolConfig.sol";
 import {CapacityLib} from "../libraries/CapacityLib.sol";
@@ -30,7 +30,7 @@ import {QorvexVaultBase} from "./QorvexVaultBase.sol";
 interface IVaultSelf {
     function executeIntentFromSelf(RebalanceIntent calldata intent, bytes calldata signature) external;
     function selfProcessQueue() external returns (bool);
-    function selfRebalance(int24 lower, int24 upper, uint16 slippageBps, uint160 ref, uint16 maxSwapBps)
+    function selfRebalance(int24 lower, int24 upper, uint16 slippageBps, uint160 ref, uint16 maxSwapBps, uint16 minFeeOutBps)
         external
         returns (QorvexVaultBase.RebalanceResult memory);
     function selfBook(
@@ -179,7 +179,7 @@ contract QorvexVaultAdmin is QorvexVaultBase {
         int24 upper = centre + half;
         if (lower < TickMath.minUsableTick(spacing)) lower = TickMath.minUsableTick(spacing);
         if (upper > TickMath.maxUsableTick(spacing)) upper = TickMath.maxUsableTick(spacing);
-        IVaultSelf(address(this)).selfRebalance(lower, upper, m.priceToleranceBps, c.refSqrtPriceX96, m.maxSwapBpsOfDepth);
+        IVaultSelf(address(this)).selfRebalance(lower, upper, m.priceToleranceBps, c.refSqrtPriceX96, m.maxSwapBpsOfDepth, 0);
         lastRebalanceAt = uint64(block.timestamp);
         emit WidenedToSafeRange(msg.sender, lower, upper);
     }
@@ -212,7 +212,14 @@ contract QorvexVaultAdmin is QorvexVaultBase {
         details[0] = ISignatureTransfer.SignatureTransferDetails(address(this), amount0);
         details[1] = ISignatureTransfer.SignatureTransferDetails(address(this), amount1);
         permit2.permitTransferFrom(permit, details, msg.sender, signature);
-        IVaultSelf(address(this)).selfBook(shares, amount0, amount1, amount0, amount1, ref, receiver, msg.sender);
+        if (shareClass == ShareClass.STANDARD) {
+            IVaultSelf(address(this)).selfBook(shares, amount0, amount1, amount0, amount1, ref, receiver, msg.sender);
+        } else {
+            address module = registry.classModuleOf(address(this), shareClass);
+            IVaultSelf(address(this)).selfBook(shares, amount0, amount1, amount0, amount1, ref, module, msg.sender);
+            IShareClassModule(module).onClassDeposit(shareClass, receiver, shares, msg.sender);
+            emit ClassDeposit(shareClass, module, receiver, shares);
+        }
     }
 
     /// @notice Deposit any mix (including a single token). The surplus is swapped through the allowed swap
@@ -274,5 +281,24 @@ contract QorvexVaultAdmin is QorvexVaultBase {
     /// currently away from its TWAP (removal would happen at a manipulated price).
     function processQueue() external nonReentrant returns (bool) {
         return IVaultSelf(address(this)).selfProcessQueue();
+    }
+
+    // ------------------------------------------------------------------ submitter tips (PRD §10)
+
+    /// @notice Curator funds submitter tips with its own shares (never vault assets).
+    function fundTips(uint256 shares) external nonReentrant {
+        _onlyCurator();
+        _transfer(msg.sender, address(this), shares);
+        tipShares += shares;
+        emit TipsFunded(msg.sender, shares);
+    }
+
+    /// @notice Curator takes unused tip shares back; like the bond, not while depositor exits are pending.
+    function withdrawTips(uint256 shares) external nonReentrant {
+        _onlyCurator();
+        if (pendingSeniorShares != 0) revert ExitParityBond();
+        tipShares -= shares;
+        _transfer(address(this), msg.sender, shares);
+        emit TipsWithdrawn(msg.sender, shares);
     }
 }

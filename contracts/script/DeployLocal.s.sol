@@ -30,6 +30,9 @@ import {MorphoAdapter, IAdapterQorvexVault} from "../src/adapters/MorphoAdapter.
 import {MigrationRouter, IVaultRegistryFlag} from "../src/migration/MigrationRouter.sol";
 import {IPriceGuard, IQorvexRegistry, IPassportAttester} from "../src/interfaces/IQorvex.sol";
 import {DataStreamsSigner, ILLOVerifierProxy} from "../test/utils/DataStreamsSigner.sol";
+import {LocalIntegrations} from "./lib/LocalIntegrations.sol";
+import {ExclusiveDutchOrderReactor} from "UniswapX/src/reactors/ExclusiveDutchOrderReactor.sol";
+import {IPermit2} from "permit2/src/interfaces/IPermit2.sol";
 
 interface IVaultV2FactoryL {
     function createVaultV2(address owner, address asset, bytes32 salt) external returns (address);
@@ -46,14 +49,31 @@ interface IMorphoV2L {
 
 /// @notice Deploys the full Qorvex stack and every integration it talks to on a local anvil chain:
 /// Uniswap v4 PoolManager + PositionManager, Permit2, EAS, Chainlink Data Streams Verifier/VerifierProxy (with a
-/// local signer set as the DON), Uniswap v3 (published artifacts), Morpho Vault V2, a vanilla WETH/USDC v4 pool
-/// as swap venue, and a first curator vault. Addresses are written to deployments/local.json.
+/// local signer set as the DON), Uniswap v3 + SwapRouter02 (published artifacts), UniswapX's
+/// ExclusiveDutchOrderReactor, Panoptic v1 and Coinbase's attestation indexer (pinned sources), Morpho Vault V2, a
+/// vanilla WETH/USDC v4 pool as swap venue, and a first curator vault. Addresses are written to
+/// deployments/local.json; script/DeployLocalExtras.s.sol adds the release 3/4 demo integrations.
 ///
 /// Run: forge script script/DeployLocal.s.sol --rpc-url http://127.0.0.1:8545 --broadcast
-contract DeployLocal is Script, QorvexDeployment {
+struct LocalExtras {
+    address reactor;
+    address brevisRequest;
+    address cbIndexer;
+    bytes32 cbSchema;
+    address cbAttester;
+    address panopticPool;
+    address sfpm;
+}
+
+contract DeployLocal is LocalIntegrations, QorvexDeployment {
     using PoolIdLibrary for PoolKey;
 
     string internal constant MNEMONIC = "test test test test test test test test test test test junk";
+    /// @dev Verification-key hashes the local Brevis bridge (circuits/cmd/bridge) submits under. On Base these are
+    /// the vk hashes of the compiled circuits registered with Brevis.
+    bytes32 internal constant VK_TRACKRECORD = keccak256("qorvex/brevis/trackrecord/v1");
+    bytes32 internal constant VK_BACKTEST = keccak256("qorvex/brevis/backtest/v1");
+    V3 internal v3;
 
     struct Roles {
         uint256 deployerPk;
@@ -89,6 +109,17 @@ contract DeployLocal is Script, QorvexDeployment {
         LocalToken usdc = new LocalToken("USD Coin", "USDC", 6);
         bool wethIs0 = address(weth) < address(usdc);
         (address t0, address t1) = wethIs0 ? (address(weth), address(usdc)) : (address(usdc), address(weth));
+        weth.mint(deployer, 30_000 ether);
+        usdc.mint(deployer, 90_000_000e6);
+
+        // Integrations Qorvex is wired to at deploy time.
+        LocalExtras memory ext;
+        ext.brevisRequest = vm.addr(vm.deriveKey(MNEMONIC, 7)); // the local Brevis bridge's account
+        ext.reactor = address(new ExclusiveDutchOrderReactor(IPermit2(permit2), address(0)));
+        (ext.cbIndexer, ext.cbSchema) = _deployCoinbase(eas, sr, deployer);
+        ext.cbAttester = vm.addr(vm.deriveKey(MNEMONIC, 6)); // stands in for Coinbase's attester
+        v3 = _deployV3(address(weth), t0, t1, _sqrtPriceX96(3000e18, wethIs0), deployer);
+        (ext.panopticPool, ext.sfpm) = _deployPanoptic(v3.factory, t0, t1, deployer);
 
         Deployed memory d = _deployQorvex(
             External({
@@ -100,7 +131,14 @@ contract DeployLocal is Script, QorvexDeployment {
                 governance: deployer,
                 treasury: deployer,
                 sentinelOwner: vm.addr(r.sentinelPk),
-                hookDeployer: CREATE2_FACTORY
+                hookDeployer: CREATE2_FACTORY,
+                uniswapXReactor: ext.reactor,
+                brevisRequest: ext.brevisRequest,
+                coinbaseIndexer: ext.cbIndexer,
+                coinbaseSchema: ext.cbSchema,
+                coinbaseAttester: ext.cbAttester,
+                panopticPool: ext.panopticPool,
+                panopticSfpm: ext.sfpm
             })
         );
 
@@ -119,8 +157,6 @@ contract DeployLocal is Script, QorvexDeployment {
         // Swap venue: a deep vanilla v4 pool (stands in for the canonical WETH/USDC pool on Base).
         PoolSwapTest swapRouter = new PoolSwapTest(IPoolManager(address(pm)));
         PoolModifyLiquidityTest lpRouter = new PoolModifyLiquidityTest(IPoolManager(address(pm)));
-        weth.mint(deployer, 20_000 ether);
-        usdc.mint(deployer, 60_000_000e6);
         IERC20(t0).approve(address(lpRouter), type(uint256).max);
         IERC20(t1).approve(address(lpRouter), type(uint256).max);
         pm.initialize(venue, d.guard.toSqrtPriceX96(3000e18, cfg));
@@ -136,15 +172,11 @@ contract DeployLocal is Script, QorvexDeployment {
         PositionManager posm = new PositionManager(
             IPoolManager(address(pm)), IAllowanceTransfer(permit2), 300_000, IPositionDescriptor(address(0)), IWETH9(address(weth))
         );
-        address v3Factory =
-            deployCode("node_modules/@uniswap/v3-core/artifacts/contracts/UniswapV3Factory.sol/UniswapV3Factory.json");
-        address v3Npm = deployCode(
-            "node_modules/@uniswap/v3-periphery/artifacts/contracts/NonfungiblePositionManager.sol/NonfungiblePositionManager.json",
-            abi.encode(v3Factory, address(weth), address(0))
-        );
         MigrationRouter router =
             new MigrationRouter(deployer, IVaultRegistryFlag(address(d.factory)), IPositionManager(address(posm)));
-        router.setManager(v3Npm, true);
+        router.setManager(v3.npm, true);
+        d.importer.setVk(VK_TRACKRECORD, true);
+        d.backtests.setVk(VK_BACKTEST, true);
 
         // Fund demo users.
         address[4] memory users = [vm.addr(r.curatorPk), vm.addr(r.alicePk), vm.addr(r.allocatorPk), vm.addr(r.sentinelPk)];
@@ -216,8 +248,27 @@ contract DeployLocal is Script, QorvexDeployment {
         vm.serializeAddress(o, "swapRouter", address(swapRouter));
         vm.serializeAddress(o, "lpRouter", address(lpRouter));
         vm.serializeAddress(o, "positionManager", address(posm));
-        vm.serializeAddress(o, "v3Factory", v3Factory);
-        vm.serializeAddress(o, "v3PositionManager", v3Npm);
+        vm.serializeAddress(o, "v3Factory", v3.factory);
+        vm.serializeAddress(o, "v3PositionManager", v3.npm);
+        vm.serializeAddress(o, "v3SwapRouter", v3.router);
+        vm.serializeAddress(o, "v3Pool", v3.pool);
+        vm.serializeAddress(o, "uniswapXReactor", ext.reactor);
+        vm.serializeAddress(o, "filler", address(d.filler));
+        vm.serializeAddress(o, "mandateVoting", address(d.voting));
+        vm.serializeAddress(o, "classFactory", address(d.classFactory));
+        vm.serializeAddress(o, "verifiedGate", address(d.verifiedGate));
+        vm.serializeAddress(o, "coinbaseIndexer", ext.cbIndexer);
+        vm.serializeBytes32(o, "coinbaseSchema", ext.cbSchema);
+        vm.serializeAddress(o, "coinbaseAttester", ext.cbAttester);
+        vm.serializeAddress(o, "opEasPredeploy", OP_EAS_PREDEPLOY);
+        vm.serializeAddress(o, "panopticPool", ext.panopticPool);
+        vm.serializeAddress(o, "panopticSfpm", ext.sfpm);
+        vm.serializeAddress(o, "brevisRequest", ext.brevisRequest);
+        vm.serializeAddress(o, "trackRecordImporter", address(d.importer));
+        vm.serializeAddress(o, "backtestVerifier", address(d.backtests));
+        vm.serializeBytes32(o, "vkTrackRecord", VK_TRACKRECORD);
+        vm.serializeBytes32(o, "vkBacktest", VK_BACKTEST);
+        vm.serializeAddress(o, "vaultFlows", address(d.flows));
         vm.serializeAddress(o, "migrationRouter", address(router));
         vm.serializeAddress(o, "morphoVault", mv);
         vm.serializeAddress(o, "morphoAdapter", address(adapter));
