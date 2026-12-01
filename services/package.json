@@ -1,0 +1,24 @@
+{
+  "name": "@qorvex/services",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Qorvex off-chain layer (holds no funds): indexer + API, intent relay, keeper/submitter, Data Streams price pusher, monitoring, local market simulator.",
+  "scripts": {
+    "dev": "tsx src/index.ts",
+    "start": "tsx src/index.ts",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@hono/node-server": "1.13.7",
+    "@qorvex/sdk": "0.1.0",
+    "hono": "4.6.14",
+    "viem": "2.21.54"
+  },
+  "devDependencies": {
+    "@types/node": "22.10.2",
+    "tsx": "4.19.2",
+    "typescript": "5.6.3",
+    "vitest": "2.1.8"
+  }
+}
