@@ -99,7 +99,7 @@ Sentinel, Allocator). The sidebar has **+1h / +1 day** buttons (epochs are 24 h)
 cd contracts && forge test
 ```
 
-153+ tests across 23+ suites: hook permissions, price guard (real Chainlink verifier, forged/stale reports),
+153 tests across 23 suites: hook permissions, price guard (real Chainlink verifier, forged/stale reports),
 deposits (pro-rata, Permit2, zap, capacity, donations), intents (EIP-712, ERC-1271, replay, tampering, every
 mandate rule, rejection recording), withdrawals and exit parity (instant, queued, curator junior, hook-level
 enforcement, oracle outage), checkpoints (alpha-only fees, high-water mark, EAS attestation chaining, no fee on

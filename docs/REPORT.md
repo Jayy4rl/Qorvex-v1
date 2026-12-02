@@ -38,11 +38,13 @@ to what is built, how it was verified, the decisions taken where the PRD left de
 
 ## 2. Verification
 
-**Contracts — `forge test`: 100 tests, 13 suites, all passing.** Integrations are exercised with the real code,
+**Contracts — `forge test`: 153 tests, 23 suites, all passing.** Integrations are exercised with the real code,
 not mocks: Uniswap v4 PoolManager/PositionManager, Permit2, EAS + SchemaRegistry, Chainlink llo-feeds v0.3.0
 `Verifier` + `VerifierProxy` (reports signed in the exact on-chain format by a local f=1 oracle set), Morpho
-Vault V2 + factory, Uniswap v3 factory + NonfungiblePositionManager (published npm artifacts), and the Reactive
-library (ReactVM mode). The invariant suite runs random deposits, exits, trades, rebalances, time and checkpoints
+Vault V2 + factory, Uniswap v3 factory + NonfungiblePositionManager + SwapRouter02 (published npm artifacts), the
+Reactive library (ReactVM mode), and for releases 3/4 UniswapX's ExclusiveDutchOrderReactor, Morpho Blue, Coinbase's
+AttestationIndexer, Panoptic v1, Gamma's Hypervisor, Arrakis V2, Brevis' app framework, and Zodiac Roles v2.1.1 on
+Safe 1.3.0. The invariant suite runs random deposits, exits, trades, rebalances, time and checkpoints
 and asserts PRD §6 invariants: solvency (idle + reserved always backed), high-water mark never decreases, only the
 vault's position holds liquidity in its pool, escrowed shares == bond + pending exits.
 
