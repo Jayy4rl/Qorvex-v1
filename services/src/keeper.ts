@@ -1,3 +1,4 @@
+import { tipEscrow, type Filler } from './orders.js';
 import { BaseError, ContractFunctionRevertedError, type Address, type Hex, type PublicClient, type WalletClient } from 'viem';
 import { PriceGuardAbi, QorvexVaultAbi, QorvexRegistryAbi, readSlot0, type Deployment } from '@qorvex/sdk';
 import type { ReportSource } from '@qorvex/sdk/node';
@@ -36,11 +37,13 @@ export class Keeper {
     private readonly vaults: () => Address[],
     private readonly reports?: ReportSource,
     private readonly pushEverySec = 30,
+    private readonly filler?: Filler,
   ) {}
 
   private async send(address: Address, abi: any, functionName: string, args: any[] = []) {
     const { request } = await this.client.simulateContract({ address, abi, functionName, args, account: this.wallet.account! });
-    const hash = await this.wallet.writeContract(request as any);
+    const gas = ((await this.client.estimateContractGas(request as any)) * 13n) / 10n; // headroom for concurrent state changes
+    const hash = await this.wallet.writeContract({ ...(request as any), gas });
     const rcpt = await this.client.waitForTransactionReceipt({ hash });
     return { hash, status: rcpt.status };
   }
@@ -84,15 +87,26 @@ export class Keeper {
   }
 
   async submitIntents(now: number) {
-    for (const { digest, intent, signature } of this.relay.due(now)) {
+    for (const { digest, intent, signature, tip, tipSignature } of this.relay.due(now)) {
       if (Number(intent.validUntil) < now) {
         this.relay.mark(digest, 'expired');
         continue;
       }
       try {
-        const r = await this.send(intent.vault, QorvexVaultAbi, 'executeIntent', [intent, signature]);
-        this.relay.mark(digest, r.status === 'success' ? 'executed' : 'failed', undefined, r.hash);
-        console.log(`[keeper] executed intent ${intent.nonce} on ${intent.vault}`);
+        // 1) cross the rebalance swap against an open UniswapX order (netting), else 2) execute it directly,
+        // claiming the curator's submitter tip when one was signed and the escrow can pay it
+        const netted = this.filler ? await this.filler.tryNet(intent, signature, tip, tipSignature, now) : undefined;
+        if (netted) {
+          this.relay.mark(digest, 'executed', 'netted against a UniswapX order', netted);
+          console.log(`[keeper] executed intent ${intent.nonce} on ${intent.vault} netted (${netted})`);
+          continue;
+        }
+        const payTip = tip > 0n && (await tipEscrow(this.client, intent.vault)) > 0n;
+        const r = payTip
+          ? await this.send(intent.vault, QorvexVaultAbi, 'executeIntentWithOptions', [intent, signature, 0n, tip, tipSignature])
+          : await this.send(intent.vault, QorvexVaultAbi, 'executeIntent', [intent, signature]);
+        this.relay.mark(digest, r.status === 'success' ? 'executed' : 'failed', payTip ? `submitter tip ${tip}` : undefined, r.hash);
+        console.log(`[keeper] executed intent ${intent.nonce} on ${intent.vault}${payTip ? ' (tip claimed)' : ''}`);
       } catch (e) {
         const { name, args } = revertName(e);
         if (name && MANDATE_ERRORS.has(name)) {

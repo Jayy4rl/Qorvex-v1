@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
-import { useAccount, usePublicClient, useSignTypedData, useBlock } from 'wagmi';
+import { useAccount, usePublicClient, useSignTypedData, useBlock, useReadContract } from 'wagmi';
 import { useQuery } from '@tanstack/react-query';
 import { erc20Abi, maxUint256, type Address, type Hex } from 'viem';
 import {
@@ -14,6 +14,9 @@ import {
   diffMandate,
   intentDomain,
   INTENT_TYPES,
+  TIP_TYPES,
+  intentDigest,
+  ShareClassFactoryAbi,
   parseUnits,
   preflightIntent,
   priceFromTick,
@@ -30,6 +33,8 @@ import { api } from '../lib/api';
 import { useDeployment, useLedger, usePassport, useVault, useVaults } from '../lib/hooks';
 import { alpha, ago, bps, dateTime, ethUsdFromTick, fmt, pair, short, usd } from '../lib/format';
 import { Check, RangeBar, Sparkline, Stat, TierBadge, useToast, useTx, errorText } from '../components/ui';
+import { ZodiacDesk } from './Zodiac';
+import { TrackRecord } from './Brevis';
 
 const ZERO = '0x0000000000000000000000000000000000000000';
 const pctToTicks = (pct: number) => Math.round(Math.log(1 + pct / 100) / Math.log(1.0001));
@@ -54,7 +59,9 @@ function StrategyDesk({ vaultAddr }: { vaultAddr: string }) {
   const [halfPct, setHalfPct] = useState(3);
   const [centreOffset, setCentreOffset] = useState(0);
   const [slip, setSlip] = useState(30);
-  const [signed, setSigned] = useState<{ intent: RebalanceIntent; signature: Hex } | null>(null);
+  const [signed, setSigned] = useState<{ intent: RebalanceIntent; signature: Hex; tipShares?: bigint; tipSignature?: Hex } | null>(null);
+  const [tip, setTip] = useState('');
+  const tipEscrow = useReadContract({ address: vaultAddr as Address, abi: QorvexVaultAbi, functionName: 'tipShares', query: { refetchInterval: 6000 } });
   const venueKey = { currency0: d.token0, currency1: d.token1, fee: d.poolFee, tickSpacing: d.tickSpacing, hooks: ZERO as Address };
   const venue = useQuery({
     queryKey: ['venue'],
@@ -95,7 +102,11 @@ function StrategyDesk({ vaultAddr }: { vaultAddr: string }) {
     const i = { ...intent, nonce: randomNonce() };
     try {
       const signature = await signTypedDataAsync({ domain: intentDomain(d.chainId, d.intentVerifier), types: INTENT_TYPES, primaryType: 'RebalanceIntent', message: i });
-      setSigned({ intent: i, signature });
+      const tipShares = tip ? parseUnits(tip, 18) : 0n;
+      const tipSignature = tipShares > 0n
+        ? await signTypedDataAsync({ domain: intentDomain(d.chainId, d.intentVerifier), types: TIP_TYPES, primaryType: 'TipAuthorization', message: { intentDigest: intentDigest(d.chainId, d.intentVerifier, i), tipShares } })
+        : undefined;
+      setSigned({ intent: i, signature, tipShares, tipSignature });
       toast('Intent signed (EIP-712). Post it to the relay or submit it yourself.');
     } catch (e) {
       toast(`Signing failed: ${errorText(e)}`, true);
@@ -104,7 +115,10 @@ function StrategyDesk({ vaultAddr }: { vaultAddr: string }) {
   const post = async () => {
     if (!signed) return;
     try {
-      await api('/intents', { method: 'POST', body: JSON.stringify({ intent: serializeIntent(signed.intent), signature: signed.signature }) });
+      await api('/intents', {
+        method: 'POST',
+        body: JSON.stringify({ intent: serializeIntent(signed.intent), signature: signed.signature, tip: signed.tipShares ? String(signed.tipShares) : undefined, tipSignature: signed.tipSignature }),
+      });
       toast('Posted to the intent relay (and mirrored to the on-chain IntentBoard for Reactive submitters)');
       setSigned(null);
     } catch (e) {
@@ -113,7 +127,11 @@ function StrategyDesk({ vaultAddr }: { vaultAddr: string }) {
   };
   const submit = async () => {
     if (!signed) return;
-    await run('Execute intent', { address: v.address, abi: QorvexVaultAbi, functionName: 'executeIntent', args: [signed.intent, signed.signature] });
+    if (signed.tipShares && signed.tipSignature) {
+      await run('Execute intent (claim tip)', { address: v.address, abi: QorvexVaultAbi, functionName: 'executeIntentWithOptions', args: [signed.intent, signed.signature, 0n, signed.tipShares, signed.tipSignature] });
+    } else {
+      await run('Execute intent', { address: v.address, abi: QorvexVaultAbi, functionName: 'executeIntent', args: [signed.intent, signed.signature] });
+    }
     setSigned(null);
   };
 
@@ -167,6 +185,10 @@ function StrategyDesk({ vaultAddr }: { vaultAddr: string }) {
           <h2>Sign &amp; submit</h2>
           {!isKey && <p className="warnbox">Connect the vault’s curator signing key ({short(v.curatorKey)}) to sign. It can stay cold: signing is off-chain and anyone can submit.</p>}
           <div className="row">
+            <input style={{ maxWidth: 160 }} placeholder="submitter tip (shares)" value={tip} onChange={(e) => setTip(e.target.value)} />
+            <span className="muted" style={{ fontSize: 12 }}>paid from your tip escrow ({fmt((tipEscrow.data as bigint | undefined) ?? 0n, 18, 4)} shares) to whoever executes it</span>
+          </div>
+          <div className="row" style={{ marginTop: 8 }}>
             <button className="btn primary" disabled={!isKey || busy} onClick={sign}>Sign intent (EIP-712)</button>
           </div>
           {signed && (
@@ -462,7 +484,8 @@ function Settings({ vaultAddr }: { vaultAddr: string }) {
             <span className={`dot ${c.status === 'executed' ? 'ok' : c.status === 'queued' ? 'warn' : 'bad'}`} />
             <span>#{c.id} {['mandate', 'curator key', 'curator replacement'][Number(c.kind)]}</span>
             <span className="muted">{c.status} · eta {dateTime(c.eta)}</span>
-            {c.status === 'queued' && <button className="btn sm" style={{ marginLeft: 'auto' }} disabled={busy || now < Number(c.eta)} onClick={() => run(`Execute #${c.id}`, { address: d.registry, abi: QorvexRegistryAbi, functionName: 'executeMandate', args: [BigInt(c.id)] })}>Execute</button>}
+            {c.status === 'queued' && <button className="btn sm" style={{ marginLeft: 'auto' }} disabled={busy || !isCurator} onClick={() => run(`Cancel #${c.id}`, { address: d.registry, abi: QorvexRegistryAbi, functionName: 'cancelChange', args: [BigInt(c.id)] })}>Cancel</button>}
+            {c.status === 'queued' && <button className="btn sm" disabled={busy || now < Number(c.eta)} onClick={() => run(`Execute #${c.id}`, { address: d.registry, abi: QorvexRegistryAbi, functionName: 'executeMandate', args: [BigInt(c.id)] })}>Execute</button>}
           </div>
         ))}
         {!v.changes.length && <div className="muted">No changes proposed.</div>}
@@ -488,6 +511,81 @@ function Settings({ vaultAddr }: { vaultAddr: string }) {
           </div>
         </div>
       </div>
+      <div className="grid g2">
+        <TipEscrow v={v} isCurator={isCurator} />
+        <ClassSetup v={v} isCurator={isCurator} />
+      </div>
+    </div>
+  );
+}
+
+function TipEscrow({ v, isCurator }: { v: any; isCurator: boolean }) {
+  const { run, busy } = useTx();
+  const [amt, setAmt] = useState('');
+  const escrow = useReadContract({ address: v.address, abi: QorvexVaultAbi, functionName: 'tipShares', query: { refetchInterval: 6000 } });
+  return (
+    <div className="card">
+      <h3>Submitter tips</h3>
+      <p className="muted" style={{ fontSize: 12 }}>
+        Escrow vault shares to pay whoever submits your signed intents (each tip is signed with the intent). Escrow: {fmt((escrow.data as bigint | undefined) ?? 0n, 18, 4)} shares.
+      </p>
+      <input placeholder="shares" value={amt} onChange={(e) => setAmt(e.target.value)} />
+      <div className="row" style={{ marginTop: 8 }}>
+        <button className="btn" disabled={!isCurator || busy || !amt} onClick={() => run('Fund tips', { address: v.address, abi: QorvexVaultAbi, functionName: 'fundTips', args: [parseUnits(amt, 18)] })}>Fund</button>
+        <button className="btn" disabled={!isCurator || busy || !amt} onClick={() => run('Withdraw tips', { address: v.address, abi: QorvexVaultAbi, functionName: 'withdrawTips', args: [parseUnits(amt, 18)] })}>Withdraw</button>
+      </div>
+    </div>
+  );
+}
+
+function ClassSetup({ v, isCurator }: { v: any; isCurator: boolean }) {
+  const d = useDeployment();
+  const { run, busy } = useTx();
+  const client = usePublicClient();
+  const { data: cls } = useQuery({ queryKey: ['classes', v.address], queryFn: () => api<any>(`/vaults/${v.address}/classes`), refetchInterval: 6000 });
+  const [junior, setJunior] = useState(3000);
+  const [cover, setCover] = useState(500);
+  const [margin, setMargin] = useState(2000);
+  const [itm, setItm] = useState(600);
+  if (!d.classFactory) return null;
+  const attach = async (label: string, functionName: string, args: unknown[], classes: number[]) => {
+    const r = await run(label, { address: d.classFactory!, abi: ShareClassFactoryAbi, functionName, args });
+    const ev = r.logs.find((l) => l.address.toLowerCase() === d.classFactory!.toLowerCase());
+    const module = ev ? (`0x${ev.data.slice(26, 66)}` as Address) : undefined;
+    if (!module) return;
+    for (const c of classes) await run(`Attach class ${c}`, { address: d.registry, abi: QorvexRegistryAbi, functionName: 'setClassModule', args: [v.address, c, module] });
+    await client?.getBlockNumber();
+  };
+  return (
+    <div className="card">
+      <h3>Share classes</h3>
+      <p className="muted" style={{ fontSize: 12 }}>Attach audited class modules (deployed and allowlisted by the protocol factory).</p>
+      {cls?.tranches ? (
+        <Check pass rule="Tranches" detail={`junior share ${Number(cls.tranches.juniorAlphaShareBps) / 100}% · cover ${Number(cls.tranches.maxCoverBps) / 100}%`} />
+      ) : (
+        <div className="row">
+          <input type="number" style={{ maxWidth: 90 }} value={junior} onChange={(e) => setJunior(Number(e.target.value))} />
+          <span className="muted">junior alpha bps</span>
+          <input type="number" style={{ maxWidth: 90 }} value={cover} onChange={(e) => setCover(Number(e.target.value))} />
+          <span className="muted">max cover bps</span>
+          <button className="btn sm" disabled={!isCurator || busy} onClick={() => attach('Create tranches', 'createTrancheManager', [v.address, junior, cover], [1, 2, 3])}>
+            Add senior/junior/verified
+          </button>
+        </div>
+      )}
+      {cls?.hedge ? (
+        <Check pass rule="Hedged class" detail={cls.hedge.active ? 'hedge open on Panoptic' : 'awaiting first rehedge'} />
+      ) : (
+        <div className="row" style={{ marginTop: 6 }}>
+          <input type="number" style={{ maxWidth: 90 }} value={margin} onChange={(e) => setMargin(Number(e.target.value))} />
+          <span className="muted">margin bps</span>
+          <input type="number" style={{ maxWidth: 90 }} value={itm} onChange={(e) => setItm(Number(e.target.value))} />
+          <span className="muted">ITM ticks</span>
+          <button className="btn sm" disabled={!isCurator || busy || !d.panopticPool} onClick={() => attach('Create hedged class', 'createHedgeModule', [v.address, margin, 500, itm], [4])}>
+            Add hedged (Panoptic)
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -497,7 +595,7 @@ export function Curator() {
   const { data: vaults } = useVaults();
   const [params] = useSearchParams();
   const mine = (vaults ?? []).filter((v) => address && (v.curator.toLowerCase() === address.toLowerCase() || v.curatorKey.toLowerCase() === address.toLowerCase()));
-  const [tab, setTab] = useState<'desk' | 'launch' | 'ledger' | 'settings'>('desk');
+  const [tab, setTab] = useState<'desk' | 'launch' | 'ledger' | 'settings' | 'zodiac' | 'record'>((params.get('tab') as any) ?? 'desk');
   const [sel, setSel] = useState<string>('');
   const list = mine.length ? mine : vaults ?? [];
   const filtered = params.get('c') ? list.filter((v) => v.curator.toLowerCase() === params.get('c')!.toLowerCase()) : list;
@@ -519,6 +617,8 @@ export function Curator() {
         <button className={tab === 'desk' ? 'on' : ''} onClick={() => setTab('desk')}>Strategy desk</button>
         <button className={tab === 'ledger' ? 'on' : ''} onClick={() => setTab('ledger')}>Ledger &amp; passport</button>
         <button className={tab === 'settings' ? 'on' : ''} onClick={() => setTab('settings')}>Settings</button>
+        <button className={tab === 'zodiac' ? 'on' : ''} onClick={() => setTab('zodiac')}>Safe policy (Zodiac)</button>
+        <button className={tab === 'record' ? 'on' : ''} onClick={() => setTab('record')}>Track record (Brevis)</button>
         <button className={tab === 'launch' ? 'on' : ''} onClick={() => setTab('launch')}>Launch a vault</button>
       </div>
       {tab === 'launch' && <Launch />}
@@ -526,6 +626,8 @@ export function Curator() {
       {tab === 'desk' && vault && <StrategyDesk vaultAddr={vault} />}
       {tab === 'ledger' && vault && <LedgerPassport vaultAddr={vault} />}
       {tab === 'settings' && vault && <Settings vaultAddr={vault} />}
+      {tab === 'zodiac' && vault && <ZodiacDesk vaultAddr={vault} />}
+      {tab === 'record' && <TrackRecord />}
     </>
   );
 }

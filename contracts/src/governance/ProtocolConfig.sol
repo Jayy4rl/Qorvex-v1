@@ -22,9 +22,18 @@ contract ProtocolConfig is Ownable2Step {
     mapping(PoolId => PoolKey) internal _swapVenue;
     mapping(PoolId => bool) public hasSwapVenue;
 
+    /// @notice Governance-allowed netting fillers (release 3) and share-class modules.
+    mapping(address => bool) public isFiller;
+    mapping(address => bool) public isClassModule;
+    /// @notice Factory whose deployments are class modules automatically (ShareClassFactory).
+    address public classModuleFactory;
+
     event BoundsUpdated(ProtocolBounds bounds);
     event TreasuryUpdated(address treasury);
     event SwapVenueSet(PoolId indexed qorvexPool, PoolId indexed venue);
+    event FillerSet(address indexed filler, bool allowed);
+    event ClassModuleAllowed(address indexed module, bool allowed);
+    event ClassModuleFactorySet(address factory);
 
     error InvalidBounds();
     error VenueMismatch();
@@ -96,6 +105,23 @@ contract ProtocolConfig is Ownable2Step {
         _swapVenue[id] = venue;
         hasSwapVenue[id] = true;
         emit SwapVenueSet(id, venue.toId());
+    }
+
+    function setFiller(address filler, bool allowed) external onlyOwner {
+        isFiller[filler] = allowed;
+        emit FillerSet(filler, allowed);
+    }
+
+    function setClassModuleFactory(address f) external onlyOwner {
+        classModuleFactory = f;
+        emit ClassModuleFactorySet(f);
+    }
+
+    /// @notice Governance allowlists class modules directly or through the ShareClassFactory.
+    function allowClassModule(address module, bool allowed) external {
+        if (msg.sender != owner() && msg.sender != classModuleFactory) revert OwnableUnauthorizedAccount(msg.sender);
+        isClassModule[module] = allowed;
+        emit ClassModuleAllowed(module, allowed);
     }
 
     function _setBounds(ProtocolBounds memory b) internal {

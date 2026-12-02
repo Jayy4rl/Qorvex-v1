@@ -69,3 +69,37 @@ export function deserializeIntent(j: any): RebalanceIntent {
     nonce: BigInt(j.nonce),
   };
 }
+
+/** Submitter tip authorization (IntentVerifier.TIP_TYPEHASH): the curator key pays `tipShares` from tip escrow. */
+export const TIP_TYPES = {
+  TipAuthorization: [
+    { name: 'intentDigest', type: 'bytes32' },
+    { name: 'tipShares', type: 'uint256' },
+  ],
+} as const;
+
+export function tipDigest(chainId: number, verifier: Address, intent: RebalanceIntent, tipShares: bigint): Hex {
+  return hashTypedData({
+    domain: intentDomain(chainId, verifier),
+    types: TIP_TYPES,
+    primaryType: 'TipAuthorization',
+    message: { intentDigest: intentDigest(chainId, verifier, intent), tipShares },
+  });
+}
+
+export async function signTip(
+  wallet: WalletClient,
+  account: Account | Address,
+  chainId: number,
+  verifier: Address,
+  intent: RebalanceIntent,
+  tipShares: bigint,
+): Promise<Hex> {
+  return wallet.signTypedData({
+    account,
+    domain: intentDomain(chainId, verifier),
+    types: TIP_TYPES,
+    primaryType: 'TipAuthorization',
+    message: { intentDigest: intentDigest(chainId, verifier, intent), tipShares },
+  });
+}

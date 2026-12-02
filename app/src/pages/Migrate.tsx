@@ -65,7 +65,152 @@ export const NPM_ABI = [
   },
 ] as const;
 
+type Source = 'v3' | 'aerodrome' | 'v4' | 'gamma' | 'arrakis';
+
+const ERC20_LP = [
+  { type: 'function', name: 'balanceOf', stateMutability: 'view', inputs: [{ name: 'o', type: 'address' }], outputs: [{ type: 'uint256' }] },
+  { type: 'function', name: 'approve', stateMutability: 'nonpayable', inputs: [{ name: 's', type: 'address' }, { name: 'a', type: 'uint256' }], outputs: [{ type: 'bool' }] },
+  { type: 'function', name: 'totalSupply', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
+] as const;
+
 export function Migrate() {
+  const d = useDeployment();
+  const [src, setSrc] = useState<Source>('v3');
+  const [aeroNpm, setAeroNpm] = useState('');
+  return (
+    <>
+      <h1>Migrate an existing position</h1>
+      <p className="sub">Move a Uniswap v3, v4, Aerodrome Slipstream, Gamma or Arrakis position into a Qorvex vault in one transaction. Fees are claimed, the position closed and deposited; your HODL benchmark starts from the tokens actually migrated.</p>
+      <div className="tabs" style={{ marginTop: 16 }}>
+        <button className={src === 'v3' ? 'on' : ''} onClick={() => setSrc('v3')}>Uniswap v3</button>
+        <button className={src === 'v4' ? 'on' : ''} onClick={() => setSrc('v4')}>Uniswap v4</button>
+        <button className={src === 'aerodrome' ? 'on' : ''} onClick={() => setSrc('aerodrome')}>Aerodrome Slipstream</button>
+        <button className={src === 'gamma' ? 'on' : ''} onClick={() => setSrc('gamma')}>Gamma vault</button>
+        <button className={src === 'arrakis' ? 'on' : ''} onClick={() => setSrc('arrakis')}>Arrakis V2 vault</button>
+      </div>
+      {src === 'v3' && <NftMigrate npm={d.v3PositionManager as Address | undefined} label="Uniswap v3" />}
+      {src === 'aerodrome' && (
+        <>
+          <div className="card" style={{ marginTop: 12 }}>
+            <label className="muted">Slipstream NonfungiblePositionManager (allowlisted by governance; Base: verify against Aerodrome’s docs)</label>
+            <input placeholder="0x… position manager" value={aeroNpm} onChange={(e) => setAeroNpm(e.target.value)} />
+            <span className="hint">Staked positions: withdraw from the gauge first (pays out AERO).</span>
+          </div>
+          {/^0x[0-9a-fA-F]{40}$/.test(aeroNpm) && <NftMigrate npm={aeroNpm as Address} label="Slipstream" />}
+        </>
+      )}
+      {src === 'v4' && <V4Migrate />}
+      {src === 'gamma' && <LpVaultMigrate kind="Gamma" lpVault={d.gammaHypervisor} />}
+      {src === 'arrakis' && <LpVaultMigrate kind="Arrakis V2" lpVault={d.arrakisVault} />}
+    </>
+  );
+}
+
+function TargetVault({ vault, setVault }: { vault: string; setVault: (s: string) => void }) {
+  const { data: vaults } = useVaults();
+  const target = vaults?.find((v) => v.address === (vault || vaults?.[0]?.address));
+  return (
+    <>
+      <select value={vault} onChange={(e) => setVault(e.target.value)}>
+        {vaults?.map((v) => <option key={v.address} value={v.address}>{v.name}</option>)}
+      </select>
+      {target && (
+        <div className="kv" style={{ marginTop: 12 }}>
+          <div className="k">Passport</div><div className="v"><TierBadge tier={target.tier} /></div>
+          <div className="k">Alpha since inception</div><div className="v">{bps(target.alphaBps.inception)} (E {alpha(target.alphaIndex)})</div>
+          <div className="k">Fee</div><div className="v">{target.mandate.performanceFeeBps / 100}% of alpha only</div>
+        </div>
+      )}
+    </>
+  );
+}
+
+function V4Migrate() {
+  const d = useDeployment();
+  const { address } = useAccount();
+  const { data: vaults } = useVaults();
+  const { run, busy } = useTx();
+  const [tokenId, setTokenId] = useState('');
+  const [vault, setVault] = useState('');
+  const posm = d.positionManager as Address | undefined;
+  const target = vaults?.find((v) => v.address === (vault || vaults?.[0]?.address));
+  const owner = useReadContract({ address: posm, abi: NPM_ABI, functionName: 'ownerOf', args: [BigInt(tokenId || '0')], query: { enabled: !!posm && !!tokenId } });
+  const mine = owner.data && address && (owner.data as string).toLowerCase() === address.toLowerCase();
+  return (
+    <div className="grid g2" style={{ marginTop: 16 }}>
+      <div className="card">
+        <h2>1 · Your v4 position</h2>
+        <label>PositionManager token id</label>
+        <input placeholder="token id" value={tokenId} onChange={(e) => setTokenId(e.target.value)} />
+        <p className="muted">{tokenId ? (mine ? 'You own this position.' : owner.data ? `Owned by ${owner.data}` : 'Unknown id') : 'ERC-20 pairs matching the vault (native ETH positions are not supported).'}</p>
+      </div>
+      <div className="card">
+        <h2>2 · Target vault</h2>
+        <TargetVault vault={vault} setVault={setVault} />
+        <button
+          className="btn primary"
+          style={{ marginTop: 16 }}
+          disabled={!mine || busy || !target}
+          onClick={async () => {
+            await run('Approve position', { address: posm!, abi: NPM_ABI, functionName: 'approve', args: [d.migrationRouter!, BigInt(tokenId)] });
+            await run('Migrate v4 position', { address: d.migrationRouter!, abi: MigrationRouterAbi, functionName: 'migrateV4', args: [BigInt(tokenId), target!.address, 0n, BigInt(Math.floor(Date.now() / 1000) + 3600)] });
+          }}
+        >
+          Migrate in one transaction
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function LpVaultMigrate({ kind, lpVault }: { kind: string; lpVault?: Address }) {
+  const { address } = useAccount();
+  const d = useDeployment();
+  const { data: vaults } = useVaults();
+  const { run, busy } = useTx();
+  const [addr, setAddr] = useState<string>(lpVault ?? '');
+  const [amt, setAmt] = useState('');
+  const [vault, setVault] = useState('');
+  const lv = (/^0x[0-9a-fA-F]{40}$/.test(addr) ? addr : undefined) as Address | undefined;
+  const bal = useReadContract({ address: lv, abi: ERC20_LP, functionName: 'balanceOf', args: [address!], query: { enabled: !!lv && !!address, refetchInterval: 5000 } });
+  const supply = useReadContract({ address: lv, abi: ERC20_LP, functionName: 'totalSupply', query: { enabled: !!lv } });
+  const target = vaults?.find((v) => v.address === (vault || vaults?.[0]?.address));
+  const b = (bal.data as bigint | undefined) ?? 0n;
+  return (
+    <div className="grid g2" style={{ marginTop: 16 }}>
+      <div className="card">
+        <h2>1 · Your {kind} shares</h2>
+        <label className="muted">{kind} vault (allowlisted in the migration router)</label>
+        <input value={addr} onChange={(e) => setAddr(e.target.value)} placeholder="0x…" />
+        <div className="kv" style={{ marginTop: 10 }}>
+          <div className="k">Your shares</div><div className="v">{fmt(b, 18, 6)}</div>
+          <div className="k">Vault supply</div><div className="v">{fmt((supply.data as bigint | undefined) ?? 0n, 18, 4)}</div>
+        </div>
+        <input style={{ marginTop: 8 }} placeholder="shares to migrate" value={amt} onChange={(e) => setAmt(e.target.value)} />
+        <button className="btn sm" style={{ marginTop: 6 }} onClick={() => setAmt(fmt(b, 18, 18).replace(/,/g, ''))}>max</button>
+        <p className="muted" style={{ fontSize: 12 }}>The router redeems your {kind} shares for the underlying tokens (pro-rata of every range the manager holds) and deposits them, so the off-chain operator never touches your funds again.</p>
+      </div>
+      <div className="card">
+        <h2>2 · Target vault</h2>
+        <TargetVault vault={vault} setVault={setVault} />
+        <button
+          className="btn primary"
+          style={{ marginTop: 16 }}
+          disabled={!lv || !address || busy || !amt || !target}
+          onClick={async () => {
+            const shares = parseUnits(amt, 18);
+            await run(`Approve ${kind} shares`, { address: lv!, abi: ERC20_LP, functionName: 'approve', args: [d.migrationRouter!, shares] });
+            await run(`Migrate from ${kind}`, { address: d.migrationRouter!, abi: MigrationRouterAbi, functionName: 'migrateLpVault', args: [lv!, shares, target!.address, 0n, [0n, 0n, 0n, 0n]] });
+          }}
+        >
+          Migrate in one transaction
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function NftMigrate({ npm, label }: { npm?: Address; label: string }) {
   const d = useDeployment();
   const p = pair(d);
   const { address } = useAccount();
@@ -73,7 +218,6 @@ export function Migrate() {
   const { run, busy } = useTx();
   const [tokenId, setTokenId] = useState('');
   const [vault, setVault] = useState<string>('');
-  const npm = d.v3PositionManager as Address | undefined;
   const target = vaults?.find((v) => v.address === (vault || vaults?.[0]?.address));
   const owned = useReadContract({ address: npm, abi: NPM_ABI, functionName: 'balanceOf', args: [address!], query: { enabled: !!npm && !!address, refetchInterval: 5000 } });
   const firstId = useReadContract({ address: npm, abi: NPM_ABI, functionName: 'tokenOfOwnerByIndex', args: [address!, 0n], query: { enabled: !!npm && !!address && (owned.data as bigint | undefined ?? 0n) > 0n } });
@@ -112,14 +256,12 @@ export function Migrate() {
 
   return (
     <>
-      <h1>Migrate an existing position</h1>
-      <p className="sub">Move a Uniswap v3, v4 or Aerodrome Slipstream position into a Qorvex vault in one transaction. Fees are claimed, the position closed and deposited; your HODL benchmark starts from the tokens actually migrated.</p>
-      {!npm && <p className="warnbox">No v3 position manager in this deployment.</p>}
+      {!npm && <p className="warnbox">No {label} position manager in this deployment.</p>}
       <div className="grid g2" style={{ marginTop: 16 }}>
         <div className="card">
           <h2>1 · Your position</h2>
           <div className="field">
-            <label>Uniswap v3 position id</label>
+            <label>{label} position id</label>
             <input placeholder={id !== undefined ? String(id) : 'token id'} value={tokenId} onChange={(e) => setTokenId(e.target.value)} />
             <span className="hint">You own {owned.data !== undefined ? String(owned.data) : '—'} v3 positions. Staked Aerodrome positions: withdraw from the gauge first (pays out AERO).</span>
           </div>
@@ -133,7 +275,7 @@ export function Migrate() {
           ) : (
             <div className="muted" style={{ marginTop: 12 }}>No position selected.</div>
           )}
-          {d.chainId === 31337 && (
+          {d.chainId === 31337 && npm === d.v3PositionManager && (
             <button className="btn" style={{ marginTop: 12 }} disabled={!address || busy} onClick={createDemoPosition}>Create a demo v3 position (local)</button>
           )}
         </div>

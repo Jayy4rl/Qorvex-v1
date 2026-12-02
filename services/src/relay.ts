@@ -1,5 +1,5 @@
 import type { Address, Hex, PublicClient, WalletClient } from 'viem';
-import { IntentBoardAbi, QorvexRegistryAbi, deserializeIntent, intentDigest, intentDomain, INTENT_TYPES, serializeIntent, type Deployment, type RebalanceIntent } from '@qorvex/sdk';
+import { IntentBoardAbi, IntentVerifierAbi, QorvexRegistryAbi, deserializeIntent, intentDigest, intentDomain, INTENT_TYPES, serializeIntent, type Deployment, type RebalanceIntent } from '@qorvex/sdk';
 import { toJson, type Db } from './db.js';
 
 /**
@@ -14,9 +14,18 @@ export class IntentRelay {
     private readonly db: Db,
     private readonly d: Deployment,
     private readonly poster?: WalletClient,
-  ) {}
+  ) {
+    // submitter tips (curator-signed TipAuthorization) travel with the intent
+    for (const col of ['tip TEXT', 'tip_sig TEXT']) {
+      try {
+        db.exec(`ALTER TABLE intents ADD COLUMN ${col}`);
+      } catch {
+        // column exists
+      }
+    }
+  }
 
-  async post(raw: { intent: any; signature: Hex }) {
+  async post(raw: { intent: any; signature: Hex; tip?: string; tipSignature?: Hex }) {
     const intent = deserializeIntent(raw.intent);
     const key = (await this.client.readContract({
       address: this.d.registry,
@@ -35,13 +44,23 @@ export class IntentRelay {
       signature: raw.signature,
     });
     if (!valid) throw new Error('signature does not match the vault curator key');
+    const tip = raw.tip ? BigInt(raw.tip) : 0n;
+    if (tip > 0n) {
+      const tipOk = (await this.client.readContract({
+        address: this.d.intentVerifier,
+        abi: IntentVerifierAbi,
+        functionName: 'checkTip',
+        args: [intent as any, tip, raw.tipSignature ?? '0x'],
+      })) as boolean;
+      if (!tipOk) throw new Error('tip signature does not match the vault curator key');
+    }
     const digest = intentDigest(this.d.chainId, this.d.intentVerifier, intent);
     const now = Math.floor(Date.now() / 1000);
     this.db
       .prepare(
-        'INSERT OR IGNORE INTO intents (digest, vault, nonce, intent, signature, status, reason, submitted_tx, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)',
+        'INSERT OR IGNORE INTO intents (digest, vault, nonce, intent, signature, status, reason, submitted_tx, created_at, updated_at, tip, tip_sig) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?)',
       )
-      .run(digest, intent.vault.toLowerCase(), intent.nonce.toString(), toJson(serializeIntent(intent)), raw.signature, 'pending', now, now);
+      .run(digest, intent.vault.toLowerCase(), intent.nonce.toString(), toJson(serializeIntent(intent)), raw.signature, 'pending', now, now, tip.toString(), raw.tipSignature ?? null);
     let boardTx: Hex | undefined;
     if (this.poster) {
       // Mirror on-chain so Reactive Network can submit it when due without any keeper.
@@ -68,9 +87,15 @@ export class IntentRelay {
     return (this.db.prepare(q).all(...args) as any[]).map((r) => ({ ...r, intent: JSON.parse(r.intent) }));
   }
 
-  due(nowSec: number): { digest: string; intent: RebalanceIntent; signature: Hex }[] {
+  due(nowSec: number): { digest: string; intent: RebalanceIntent; signature: Hex; tip: bigint; tipSignature: Hex }[] {
     return (this.db.prepare("SELECT * FROM intents WHERE status = 'pending'").all() as any[])
-      .map((r) => ({ digest: r.digest, intent: deserializeIntent(JSON.parse(r.intent)), signature: r.signature as Hex }))
+      .map((r) => ({
+        digest: r.digest,
+        intent: deserializeIntent(JSON.parse(r.intent)),
+        signature: r.signature as Hex,
+        tip: BigInt(r.tip ?? '0'),
+        tipSignature: (r.tip_sig ?? '0x') as Hex,
+      }))
       .filter((x) => Number(x.intent.validAfter) <= nowSec);
   }
 

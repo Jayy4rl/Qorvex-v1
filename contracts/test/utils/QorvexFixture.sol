@@ -67,6 +67,11 @@ interface IVault {
     function epoch() external view returns (uint64);
     function epochStart() external view returns (uint64);
     function bondShares() external view returns (uint256);
+    function tipShares() external view returns (uint256);
+    function epochStartAlpha() external view returns (uint256);
+    function executeIntentWithOptions(RebalanceIntent calldata, bytes calldata, uint256, uint256, bytes calldata) external;
+    function fundTips(uint256) external;
+    function withdrawTips(uint256) external;
     function capacityCap() external view returns (uint256);
     function frozenUntil() external view returns (uint64);
     function rebalancesThisEpoch() external view returns (uint32);
@@ -139,6 +144,17 @@ abstract contract QorvexFixture is Test, QorvexDeployment {
     address internal trader = makeAddr("trader");
 
     uint32 internal reportRound = 1;
+
+    // optional integrations, set by suites in `_beforeDeploy`
+    address internal xReactor;
+    address internal brevisRequest = address(0xB4E715);
+    address internal cbIndexer;
+    bytes32 internal cbSchema;
+    address internal panopticPool;
+    address internal panopticSfpm;
+
+    /// @dev Hook for suites that deploy extra integrations (UniswapX, Panoptic, Coinbase indexer) before Qorvex.
+    function _beforeDeploy() internal virtual {}
     uint256 internal nextNonce = 1;
 
     function setUp() public virtual {
@@ -159,6 +175,7 @@ abstract contract QorvexFixture is Test, QorvexDeployment {
         wethIs0 = address(weth) < address(usdc);
         (token0, token1) = wethIs0 ? (weth, usdc) : (usdc, weth);
 
+        _beforeDeploy();
         q = _deployQorvex(
             External({
                 poolManager: IPoolManager(address(pm)),
@@ -169,7 +186,14 @@ abstract contract QorvexFixture is Test, QorvexDeployment {
                 governance: address(this),
                 treasury: treasury,
                 sentinelOwner: sentinelOwner,
-                hookDeployer: address(this)
+                hookDeployer: address(this),
+                uniswapXReactor: xReactor,
+                brevisRequest: brevisRequest,
+                coinbaseIndexer: cbIndexer,
+                coinbaseSchema: cbSchema,
+                coinbaseAttester: address(0),
+                panopticPool: panopticPool,
+                panopticSfpm: panopticSfpm
             })
         );
 

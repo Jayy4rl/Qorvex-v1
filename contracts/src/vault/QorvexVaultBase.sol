@@ -150,7 +150,10 @@ abstract contract QorvexVaultBase is Initializable, ERC20Upgradeable, IQorvexVau
     uint256 public pendingSeniorShares;
     uint256 public pendingJuniorShares;
 
-    uint256[40] private __gap;
+    // submitter tips (curator-funded shares in escrow, PRD §10)
+    uint256 public tipShares;
+
+    uint256[39] private __gap;
 
     // ------------------------------------------------------------------ events
 
@@ -194,6 +197,11 @@ abstract contract QorvexVaultBase is Initializable, ERC20Upgradeable, IQorvexVau
     event CuratorFrozen(address indexed sentinel, uint64 until);
     event WidenedToSafeRange(address indexed caller, int24 tickLower, int24 tickUpper);
     event Heartbeat(address indexed curator, uint64 epoch);
+    event TipsFunded(address indexed curator, uint256 shares);
+    event TipsWithdrawn(address indexed curator, uint256 shares);
+    event TipPaid(uint256 indexed nonce, address indexed submitter, uint256 shares);
+    event NettedFill(address indexed filler, bool zeroForOne, uint256 amountIn, uint256 amountOut);
+    event ClassDeposit(uint8 indexed class_, address indexed module, address indexed receiver, uint256 shares);
 
     // ------------------------------------------------------------------ errors
 
@@ -234,6 +242,10 @@ abstract contract QorvexVaultBase is Initializable, ERC20Upgradeable, IQorvexVau
     error EpochMoveLimit(uint256 movedBps);
     error CostCapExceeded(uint256 cost, uint256 cap);
     error SwapPriceTooLow(uint256 out, uint256 minOut);
+    error NettingRequired();
+    error NotFiller();
+    error NettedFillShort(uint256 out, uint256 minOut);
+    error InvalidTip();
 
     constructor(
         IPoolManager _poolManager,
@@ -271,6 +283,33 @@ abstract contract QorvexVaultBase is Initializable, ERC20Upgradeable, IQorvexVau
         _;
         assembly ("memory-safe") {
             tstore(slot, 0)
+        }
+    }
+
+    /// @dev Transient netting context set by executeIntentWithOptions for the duration of one rebalance.
+    bytes32 internal constant NET_FILLER_SLOT = 0x8a4c3b8e6f3d7a1bd6a1f0c2a7b3e9c4d5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0;
+    bytes32 internal constant NET_MAX_SLOT = 0x8a4c3b8e6f3d7a1bd6a1f0c2a7b3e9c4d5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b1;
+
+    function _netFiller() internal view returns (address f) {
+        bytes32 slot = NET_FILLER_SLOT;
+        assembly ("memory-safe") {
+            f := tload(slot)
+        }
+    }
+
+    function _netMax() internal view returns (uint256 m) {
+        bytes32 slot = NET_MAX_SLOT;
+        assembly ("memory-safe") {
+            m := tload(slot)
+        }
+    }
+
+    function _setNet(address filler, uint256 maxIn) internal {
+        bytes32 a = NET_FILLER_SLOT;
+        bytes32 b = NET_MAX_SLOT;
+        assembly ("memory-safe") {
+            tstore(a, filler)
+            tstore(b, maxIn)
         }
     }
 

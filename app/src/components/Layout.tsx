@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { NavLink } from 'react-router-dom';
 import { useAccount, useConnect, useDisconnect, useBlock } from 'wagmi';
-import { useDeployment } from '../lib/hooks';
+import { useDeployment, useHealth } from '../lib/hooks';
 import { short, dateTime, setChainNow } from '../lib/format';
 import { api } from '../lib/api';
 import { useToast } from './ui';
@@ -43,7 +43,9 @@ function DevTools() {
   const toast = useToast();
   const qc = useQueryClient();
   const { data: block } = useBlock({ watch: true });
-  if (d.chainId !== 31337) return null;
+  const { data: health } = useHealth();
+  const local = d.chainId === 31337;
+  if (!local && !health?.demo) return null;
   const advance = async (seconds: number) => {
     await api('/dev/advance', { method: 'POST', body: JSON.stringify({ seconds }) });
     toast(`Advanced chain time by ${seconds / 3600}h (oracle refreshed, keeper ran)`);
@@ -51,14 +53,16 @@ function DevTools() {
   };
   return (
     <div style={{ marginTop: 'auto', display: 'grid', gap: 6 }}>
-      <div className="nav-h">Local chain</div>
+      <div className="nav-h">{local ? 'Local chain' : 'Testnet'}</div>
       <div className="muted" style={{ fontSize: 12, padding: '0 8px' }}>{block ? dateTime(block.timestamp) : '…'}</div>
-      <div className="row" style={{ padding: '0 8px' }}>
-        <button className="btn sm" onClick={() => advance(3600)}>+1h</button>
-        <button className="btn sm" onClick={() => advance(86400)}>+1 day</button>
-      </div>
+      {local && (
+        <div className="row" style={{ padding: '0 8px' }}>
+          <button className="btn sm" onClick={() => advance(3600)}>+1h</button>
+          <button className="btn sm" onClick={() => advance(86400)}>+1 day</button>
+        </div>
+      )}
       {address && (
-        <button className="btn sm" style={{ margin: '0 8px' }} onClick={async () => (await api('/dev/faucet', { method: 'POST', body: JSON.stringify({ address }) }), toast('Minted 100 WETH + 300k USDC'))}>
+        <button className="btn sm" style={{ margin: '0 8px' }} onClick={async () => (await api('/dev/faucet', { method: 'POST', body: JSON.stringify({ address }) }), toast('Minted 100 test WETH + 300k test USDC'))}>
           Faucet → my wallet
         </button>
       )}
@@ -81,11 +85,15 @@ export function Layout({ children }: { children: ReactNode }) {
           <NavLink to="/" end>Explore vaults</NavLink>
           <NavLink to="/portfolio">Portfolio</NavLink>
           <NavLink to="/migrate">Migrate a position</NavLink>
+          <NavLink to="/swap">Swap (UniswapX)</NavLink>
+          <NavLink to="/lend">Borrow against shares</NavLink>
           <div className="nav-h">Curators</div>
           <NavLink to="/curator">Curator console</NavLink>
+          <NavLink to="/records">Track records (Brevis)</NavLink>
           <div className="nav-h">Risk &amp; capital</div>
           <NavLink to="/sentinel">Sentinel</NavLink>
           <NavLink to="/allocator">Allocators</NavLink>
+          <NavLink to="/governance">Governance</NavLink>
         </nav>
         <DevTools />
         <div className="muted" style={{ fontSize: 11, padding: '12px 8px 0' }}>chain {d.chainId} · hook {short(d.hook)}</div>

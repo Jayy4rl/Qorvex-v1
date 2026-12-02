@@ -17,6 +17,10 @@ import { Migrate } from './pages/Migrate';
 import { Curator } from './pages/Curator';
 import { Sentinel } from './pages/Sentinel';
 import { Allocator } from './pages/Allocator';
+import { Swap } from './pages/Swap';
+import { Lend } from './pages/Lend';
+import { Governance } from './pages/Governance';
+import { BrevisPage } from './pages/Brevis';
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } } });
 
@@ -50,6 +54,10 @@ function App() {
                   <Route path="/curator" element={<Curator />} />
                   <Route path="/sentinel" element={<Sentinel />} />
                   <Route path="/allocator" element={<Allocator />} />
+                  <Route path="/swap" element={<Swap />} />
+                  <Route path="/lend" element={<Lend />} />
+                  <Route path="/governance" element={<Governance />} />
+                  <Route path="/records" element={<BrevisPage />} />
                 </Routes>
               </Layout>
             </BrowserRouter>

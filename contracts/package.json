@@ -3,7 +3,18 @@
   "private": true,
   "description": "Qorvex smart contracts (Foundry). npm is used only for published Uniswap v3 artifacts used in migration tests.",
   "devDependencies": {
+    "@arrakisfi/v3-lib-0.8": "0.1.4",
+    "@uniswap/swap-router-contracts": "1.3.1",
     "@uniswap/v3-core": "1.0.1",
-    "@uniswap/v3-periphery": "1.4.4"
+    "@uniswap/v3-periphery": "1.4.4",
+    "arrakis-oz": "npm:@openzeppelin/contracts@4.6.0",
+    "arrakis-oz-upgradeable": "npm:@openzeppelin/contracts-upgradeable@4.6.0",
+    "arrakis-v3-periphery": "npm:@uniswap/v3-periphery@1.4.1",
+    "oz-solc07": "npm:@openzeppelin/contracts@3.4.2-solc-0.7",
+    "roles-oz": "npm:@openzeppelin/contracts@5.0.0",
+    "roles-oz-upgradeable": "npm:@openzeppelin/contracts-upgradeable@5.0.0",
+    "roles-safe-contracts": "npm:@gnosis.pm/safe-contracts@1.3.0",
+    "roles-zodiac": "npm:@gnosis.pm/zodiac@3.4.1",
+    "zodiac-roles-sdk": "4.2.0"
   }
 }

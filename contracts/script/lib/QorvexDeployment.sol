@@ -10,7 +10,7 @@ import {ISchemaRegistry} from "@eas/ISchemaRegistry.sol";
 
 import {ProtocolConfig} from "../../src/governance/ProtocolConfig.sol";
 import {ProtocolBounds} from "../../src/libraries/MandateLib.sol";
-import {QorvexRegistry} from "../../src/QorvexRegistry.sol";
+import {QorvexRegistry, IMandateVoting} from "../../src/QorvexRegistry.sol";
 import {PassportAttester} from "../../src/PassportAttester.sol";
 import {VaultFactory} from "../../src/VaultFactory.sol";
 import {QorvexHook} from "../../src/QorvexHook.sol";
@@ -19,10 +19,19 @@ import {IntentVerifier} from "../../src/IntentVerifier.sol";
 import {QorvexVault} from "../../src/vault/QorvexVault.sol";
 import {QorvexVaultExtension} from "../../src/vault/QorvexVaultExtension.sol";
 import {QorvexVaultAdmin} from "../../src/vault/QorvexVaultAdmin.sol";
+import {QorvexVaultFlows} from "../../src/vault/QorvexVaultFlows.sol";
 import {IntentBoard} from "../../src/reactive/IntentBoard.sol";
 import {SentinelModule, ISentinelRegistry} from "../../src/sentinel/SentinelModule.sol";
 import {IQorvexHook, IQorvexRegistry, IPriceGuard, IPassportAttester} from "../../src/interfaces/IQorvex.sol";
 import {HookMiner} from "../../test/utils/HookMiner.sol";
+import {MandateVoting, IVotingRegistry} from "../../src/governance/MandateVoting.sol";
+import {ShareClassFactory, IFactoryFlag} from "../../src/classes/ShareClassFactory.sol";
+import {CoinbaseVerifiedGate, IAttestationIndexer} from "../../src/classes/CoinbaseVerifiedGate.sol";
+import {IPanopticPool, ISFPM} from "../../src/classes/HedgeModule.sol";
+import {QorvexFiller, IFillerFactory} from "../../src/netting/QorvexFiller.sol";
+import {IReactor} from "UniswapX/src/interfaces/IReactor.sol";
+import {TrackRecordImporter, IPassportImport} from "../../src/brevis/TrackRecordImporter.sol";
+import {BacktestVerifier} from "../../src/brevis/BacktestVerifier.sol";
 
 /// @notice Deploys and wires the whole Qorvex on-chain layer. Shared by tests and deployment scripts.
 abstract contract QorvexDeployment {
@@ -36,6 +45,14 @@ abstract contract QorvexDeployment {
         address treasury;
         address sentinelOwner; // owner of the protocol SentinelModule
         address hookDeployer; // address that executes `new QorvexHook{salt}` (CREATE2 factory in scripts)
+        // release 2-4 integrations (zero address = feature disabled on this chain)
+        address uniswapXReactor; // UniswapX ExclusiveDutchOrderReactor
+        address brevisRequest; // Brevis BrevisRequest
+        address coinbaseIndexer; // Coinbase Verifications attestation indexer
+        bytes32 coinbaseSchema; // "Verified Account" schema
+        address coinbaseAttester;
+        address panopticPool; // Panoptic pool of the launch pair
+        address panopticSfpm;
     }
 
     struct Deployed {
@@ -48,10 +65,18 @@ abstract contract QorvexDeployment {
         IntentVerifier verifier;
         QorvexVaultExtension extension;
         QorvexVaultAdmin admin;
+        QorvexVaultFlows flows;
         QorvexVault implementation;
         UpgradeableBeacon beacon;
         IntentBoard board;
         SentinelModule sentinel;
+        QorvexVaultFlows flowsModule;
+        MandateVoting voting;
+        CoinbaseVerifiedGate verifiedGate;
+        ShareClassFactory classFactory;
+        QorvexFiller filler;
+        TrackRecordImporter importer;
+        BacktestVerifier backtests;
     }
 
     uint160 internal constant HOOK_FLAGS = uint160(
@@ -95,6 +120,16 @@ abstract contract QorvexDeployment {
             ISignatureTransfer(e.permit2),
             address(d.factory)
         );
+        d.flows = new QorvexVaultFlows(
+            e.poolManager,
+            IQorvexRegistry(address(d.registry)),
+            d.verifier,
+            IPriceGuard(address(d.guard)),
+            IPassportAttester(address(d.passport)),
+            d.config,
+            ISignatureTransfer(e.permit2),
+            address(d.factory)
+        );
         d.implementation = new QorvexVault(
             e.poolManager,
             IQorvexRegistry(address(d.registry)),
@@ -105,13 +140,50 @@ abstract contract QorvexDeployment {
             ISignatureTransfer(e.permit2),
             address(d.factory),
             address(d.extension),
-            address(d.admin)
+            address(d.admin),
+            address(d.flows)
         );
         d.beacon = new UpgradeableBeacon(address(d.implementation), e.governance);
 
         d.factory.initialize(IQorvexHook(address(d.hook)), address(d.beacon), IPriceGuard(address(d.guard)));
         d.registry.setFactory(address(d.factory));
         d.passport.setFactory(address(d.factory));
+
+        d.flowsModule = d.flows;
+
+        // Depositor voting on mandate changes (20% of depositor-owned supply blocks a change).
+        d.voting = new MandateVoting(e.governance, IVotingRegistry(address(d.registry)), 2000);
+        d.registry.setVoting(IMandateVoting(address(d.voting)));
+
+        // Release 3 share classes.
+        if (e.coinbaseIndexer != address(0)) {
+            d.verifiedGate = new CoinbaseVerifiedGate(
+                IAttestationIndexer(e.coinbaseIndexer), e.coinbaseSchema, e.coinbaseAttester
+            );
+        }
+        d.classFactory = new ShareClassFactory(
+            d.config,
+            IFactoryFlag(address(d.factory)),
+            IPriceGuard(address(d.guard)),
+            IQorvexRegistry(address(d.registry)),
+            d.verifiedGate,
+            IPanopticPool(e.panopticPool),
+            ISFPM(e.panopticSfpm)
+        );
+        d.config.setClassModuleFactory(address(d.classFactory));
+
+        // Release 2/3 netting filler on UniswapX.
+        if (e.uniswapXReactor != address(0)) {
+            d.filler = new QorvexFiller(
+                e.governance, IReactor(e.uniswapXReactor), e.poolManager, IFillerFactory(address(d.factory))
+            );
+            d.config.setFiller(address(d.filler), true);
+        }
+
+        // Release 4 Brevis apps: historical record import (capped at 90 epochs) and private ZK backtests.
+        d.importer = new TrackRecordImporter(e.governance, e.brevisRequest, IPassportImport(address(d.passport)));
+        d.passport.setImporter(address(d.importer), 90);
+        d.backtests = new BacktestVerifier(e.governance, e.brevisRequest);
 
         d.board = new IntentBoard();
         d.sentinel = new SentinelModule(

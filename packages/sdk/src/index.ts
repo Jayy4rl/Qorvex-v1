@@ -6,3 +6,5 @@ export * from './backtest.js';
 export * from './deployment.js';
 export * from './vault.js';
 export * from './abis/index.js';
+export * from './zodiac.js';
+export * from './uniswapx.js';

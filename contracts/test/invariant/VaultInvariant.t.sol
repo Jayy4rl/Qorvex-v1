@@ -154,7 +154,7 @@ contract QorvexInvariantTest is QorvexFixture {
     function invariant_escrow() public view {
         assertEq(
             vault.balanceOf(address(vault)),
-            vault.bondShares() + vault.pendingSeniorShares() + vault.pendingJuniorShares()
+            vault.bondShares() + vault.pendingSeniorShares() + vault.pendingJuniorShares() + vault.tipShares()
         );
     }
 }

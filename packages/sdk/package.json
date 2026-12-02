@@ -18,14 +18,16 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "prepare": "tsc -p tsconfig.json"
+    "prepare": "tsc -p tsconfig.json",
+    "zodiac:fixture": "tsx scripts/zodiac-fixture.ts"
   },
   "dependencies": {
-    "viem": "2.21.54"
+    "viem": "2.21.54",
+    "zodiac-roles-sdk": "4.2.0"
   },
   "devDependencies": {
+    "@types/node": "22.10.2",
     "typescript": "5.6.3",
-    "vitest": "2.1.8",
-    "@types/node": "22.10.2"
+    "vitest": "2.1.8"
   }
 }

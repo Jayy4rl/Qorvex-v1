@@ -51,6 +51,17 @@ library DataStreamsSigner {
         ILLOVerifier(verifier).setConfig(feedId, signers, transmitters, 1, "", 1, "", new ILLOVerifier.AddressAndWeight[](0));
     }
 
+    /// @notice Configure a Verifier with an operator-held signer set (f = 1, four signers) — testnets.
+    function configureWith(address verifier, bytes32 feedId, address[4] memory signerAddrs) internal {
+        address[] memory signers = new address[](4);
+        bytes32[] memory transmitters = new bytes32[](4);
+        for (uint256 i; i < 4; i++) {
+            signers[i] = signerAddrs[i];
+            transmitters[i] = bytes32(uint256(i + 1));
+        }
+        ILLOVerifier(verifier).setConfig(feedId, signers, transmitters, 1, "", 1, "", new ILLOVerifier.AddressAndWeight[](0));
+    }
+
     function reportData(bytes32 feedId, int192 price, uint32 observedAt) internal pure returns (bytes memory) {
         return abi.encode(
             feedId,
@@ -74,7 +85,28 @@ library DataStreamsSigner {
         bytes memory data = reportData(feedId, price, observedAt);
         bytes32[3] memory ctx = [digest, bytes32(uint256(epochRound)), bytes32(0)];
         bytes32 h = keccak256(abi.encodePacked(keccak256(data), ctx));
-        uint256[4] memory k = signerKeys();
+        uint256[4] memory all = signerKeys();
+        return _signed(ctx, data, h, [all[0], all[1]]);
+    }
+
+    /// @notice Sign with two of an operator-held signer set (f = 1 needs f + 1 = 2 signatures).
+    function signWith(address verifier, bytes32 feedId, int192 price, uint32 observedAt, uint32 epochRound, uint256[2] memory keys)
+        internal
+        view
+        returns (bytes memory)
+    {
+        (, bytes32 digest,) = ILLOVerifier(verifier).latestConfigDigestAndEpoch(feedId);
+        bytes memory data = reportData(feedId, price, observedAt);
+        bytes32[3] memory ctx = [digest, bytes32(uint256(epochRound)), bytes32(0)];
+        bytes32 h = keccak256(abi.encodePacked(keccak256(data), ctx));
+        return _signed(ctx, data, h, keys);
+    }
+
+    function _signed(bytes32[3] memory ctx, bytes memory data, bytes32 h, uint256[2] memory k)
+        private
+        pure
+        returns (bytes memory)
+    {
         bytes32[] memory rs = new bytes32[](2);
         bytes32[] memory ss = new bytes32[](2);
         uint256 rawVs;

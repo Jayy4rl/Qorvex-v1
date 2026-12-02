@@ -19,3 +19,27 @@
 [submodule "contracts/lib/vault-v2"]
 	path = contracts/lib/vault-v2
 	url = https://github.com/morpho-org/vault-v2
+[submodule "contracts/lib/UniswapX"]
+	path = contracts/lib/UniswapX
+	url = https://github.com/Uniswap/UniswapX
+[submodule "contracts/lib/morpho-blue"]
+	path = contracts/lib/morpho-blue
+	url = https://github.com/morpho-org/morpho-blue
+[submodule "contracts/lib/verifications"]
+	path = contracts/lib/verifications
+	url = https://github.com/coinbase/verifications
+[submodule "contracts/lib/brevis-contracts"]
+	path = contracts/lib/brevis-contracts
+	url = https://github.com/brevis-network/brevis-contracts
+[submodule "contracts/lib/panoptic-v1-core"]
+	path = contracts/lib/panoptic-v1-core
+	url = https://github.com/panoptic-labs/panoptic-v1-core
+[submodule "contracts/lib/hypervisor"]
+	path = contracts/lib/hypervisor
+	url = https://github.com/GammaStrategies/hypervisor
+[submodule "contracts/lib/arrakis-v2-core"]
+	path = contracts/lib/arrakis-v2-core
+	url = https://github.com/ArrakisFinance/v2-core
+[submodule "contracts/lib/zodiac-roles-v2"]
+	path = contracts/lib/zodiac-roles-v2
+	url = https://github.com/zodiaceco/zodiac-modifier-roles-v2

@@ -81,9 +81,48 @@ export interface Deployment {
   morphoVault?: Address;
   morphoAdapter?: Address;
   demoVault?: Address;
+  vaultFlows?: Address;
+  // v3 / periphery
+  v3Factory?: Address;
+  v3SwapRouter?: Address;
+  v3Pool?: Address;
+  // release 3
+  uniswapXReactor?: Address;
+  filler?: Address;
+  mandateVoting?: Address;
+  classFactory?: Address;
+  verifiedGate?: Address;
+  coinbaseIndexer?: Address;
+  coinbaseSchema?: Hex;
+  coinbaseAttester?: Address;
+  opEasPredeploy?: Address;
+  panopticPool?: Address;
+  panopticSfpm?: Address;
+  trancheManager?: Address;
+  hedgeModule?: Address;
+  // release 4
+  brevisRequest?: Address;
+  trackRecordImporter?: Address;
+  backtestVerifier?: Address;
+  vkTrackRecord?: Hex;
+  vkBacktest?: Hex;
+  legacyPassport?: Address;
+  morphoBlue?: Address;
+  collateralOracle?: Address;
+  curatorSafe?: Address;
+  zodiacRoles?: Address;
+  mandateRolesCondition?: Address;
+  // liquidity managers (migration sources)
+  gammaHypervisor?: Address;
+  arrakisVault?: Address;
   poolFee: number;
   tickSpacing: number;
   wethIsToken0: boolean;
+  /** Block the deployment started at (indexers start here on public chains). */
+  startBlock?: number;
+  /** Testnets: "self" = operator-held oracle set; "chainlink" = Chainlink's VerifierProxy. */
+  oracleMode?: 'self' | 'chainlink';
+  arrakisFactory?: Address;
 }
 
 /** Snapshot of a vault's on-chain state used by the apps and the preflight checker. */

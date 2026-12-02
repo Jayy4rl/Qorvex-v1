@@ -3,6 +3,11 @@ import { cors } from 'hono/cors';
 import type { Address, PublicClient } from 'viem';
 import {
   CONSENSUS_REASONS,
+  ClassTokenAbi,
+  CoinbaseVerifiedGateAbi,
+  HedgeModuleAbi,
+  MandateVotingAbi,
+  TrancheManagerAbi,
   PassportAttesterAbi,
   QorvexRegistryAbi,
   QorvexVaultAbi,
@@ -16,6 +21,8 @@ import { getMeta, toJson, type Db } from './db.js';
 import { eventsByName, eventsFor, type Indexer } from './indexer.js';
 import type { IntentRelay } from './relay.js';
 import type { Monitor } from './monitor.js';
+import type { OrderBook } from './orders.js';
+import { classModules } from './classes.js';
 
 interface Deps {
   client: PublicClient;
@@ -25,8 +32,14 @@ interface Deps {
   relay: IntentRelay;
   monitor: Monitor;
   local: boolean;
+  demo?: boolean;
   onAdvance?: () => Promise<void>;
   faucet?: (to: Address) => Promise<void>;
+  orders?: OrderBook;
+  /** Local Coinbase Verifications stand-in (attest + index for an address). */
+  verify?: (to: Address) => Promise<unknown>;
+  /** Local Brevis bridge runner. */
+  brevis?: (args: string[]) => Promise<any>;
 }
 
 const json = (c: any, x: unknown, status = 200) => c.body(toJson(x), status, { 'content-type': 'application/json' });
@@ -53,7 +66,7 @@ export function buildApi(deps: Deps) {
   const app = new Hono();
   app.use('*', cors());
 
-  app.get('/health', async (c) => json(c, { ok: true, block: await client.getBlockNumber(), indexedBlock: Number(getMeta(db, 'lastBlock') ?? -1), vaults: deps.indexer.vaultList().length }));
+  app.get('/health', async (c) => json(c, { ok: true, chainId: d.chainId, local: deps.local, demo: !!deps.demo, block: await client.getBlockNumber(), indexedBlock: Number(getMeta(db, 'lastBlock') ?? -1), vaults: deps.indexer.vaultList().length }));
   app.get('/deployment', (c) => json(c, d));
 
   async function summary(v: Address) {
@@ -133,7 +146,8 @@ export function buildApi(deps: Deps) {
     const tiers = (await client.readContract({ address: d.passport, abi: PassportAttesterAbi, functionName: 'getTiers' })) as any[];
     const attestations = eventsByName(db, 'EpochAttested', 5000).filter((e) => (e.args.curator as string).toLowerCase() === curator.toLowerCase());
     const vaults = (await client.readContract({ address: d.passport, abi: PassportAttesterAbi, functionName: 'curatorVaults', args: [curator] })) as Address[];
-    return json(c, { curator, passport: p, avgAlphaBps: avg, tier: Number(p.tier), tierName: tiers[Number(p.tier)]?.name, tiers, attestations, vaults, schema: d.passportSchema, eas: d.eas });
+    const importedEpochs = await client.readContract({ address: d.passport, abi: PassportAttesterAbi, functionName: 'importedEpochs', args: [curator] });
+    return json(c, { curator, passport: p, importedEpochs, avgAlphaBps: avg, tier: Number(p.tier), tierName: tiers[Number(p.tier)]?.name, tiers, attestations, vaults, schema: d.passportSchema, eas: d.eas });
   });
 
   /** Machine-readable passports for allocators (PRD §8.3). */
@@ -196,6 +210,122 @@ export function buildApi(deps: Deps) {
     }
   });
 
+  // ---------------------------------------------------------------- UniswapX order book (netting filler)
+  app.get('/orders', (c) => json(c, deps.orders?.list(c.req.query('status'), c.req.query('swapper')) ?? []));
+  app.post('/orders', async (c) => {
+    if (!deps.orders) return json(c, { error: 'no UniswapX reactor in this deployment' }, 400);
+    try {
+      return json(c, await deps.orders.post(await c.req.json()), 201);
+    } catch (e) {
+      return json(c, { error: (e as Error).message }, 400);
+    }
+  });
+
+  // ---------------------------------------------------------------- mandate changes + depositor voting
+  app.get('/vaults/:addr/changes', async (c) => {
+    const vault = c.req.param('addr').toLowerCase();
+    const queued = eventsByName(db, 'ChangeQueued').filter((e) => String(e.args.vault).toLowerCase() === vault);
+    const out = await Promise.all(
+      queued.map(async (e) => {
+        const id = BigInt(e.args.id as any);
+        const ch = (await client.readContract({ address: d.registry, abi: QorvexRegistryAbi, functionName: 'getChange', args: [id] })) as any;
+        let objectionBps: bigint | null = null;
+        let blocked = false;
+        if (d.mandateVoting) {
+          [objectionBps, blocked] = (await Promise.all([
+            client.readContract({ address: d.mandateVoting, abi: MandateVotingAbi, functionName: 'objectionBps', args: [id] }),
+            client.readContract({ address: d.mandateVoting, abi: MandateVotingAbi, functionName: 'isBlocked', args: [id] }),
+          ])) as [bigint, boolean];
+        }
+        return { id, kind: Number(ch.kind), status: Number(ch.status), eta: Number(ch.eta), proposer: ch.proposer, data: ch.data, queuedAt: e.ts, objectionBps, blocked };
+      }),
+    );
+    return json(c, out.reverse());
+  });
+
+  // ---------------------------------------------------------------- share classes
+  app.get('/vaults/:addr/classes', async (c) => {
+    const vault = c.req.param('addr') as Address;
+    const m = await classModules(client, d, vault);
+    const res: any = { tranches: null, hedge: null };
+    if (m.tranches) {
+      const tm = m.tranches;
+      const r = (fn: string, args: any[] = []) => client.readContract({ address: tm, abi: TrancheManagerAbi, functionName: fn as any, args: args as any });
+      const [senior, junior, verified, seniorToken, juniorToken, verifiedToken, lastEpoch, juniorShare, maxCover] = await Promise.all([
+        r('pool', [1]), r('pool', [2]), r('pool', [3]), r('seniorToken'), r('juniorToken'), r('verifiedToken'), r('lastEpoch'), r('juniorAlphaShareBps'), r('maxCoverBps'),
+      ]);
+      const supply = (t: any) => client.readContract({ address: t, abi: ClassTokenAbi, functionName: 'totalSupply' });
+      res.tranches = {
+        address: tm, lastEpoch, juniorAlphaShareBps: juniorShare, maxCoverBps: maxCover,
+        classes: [
+          { id: 1, name: 'Senior', token: seniorToken, pool: senior, supply: await supply(seniorToken) },
+          { id: 2, name: 'Junior', token: juniorToken, pool: junior, supply: await supply(juniorToken) },
+          { id: 3, name: 'Verified senior', token: verifiedToken, pool: verified, supply: await supply(verifiedToken) },
+        ],
+      };
+    }
+    if (m.hedge) {
+      const hm = m.hedge;
+      const r = (fn: string) => client.readContract({ address: hm, abi: HedgeModuleAbi, functionName: fn as any });
+      const [token, poolShares, active, size, strike, marginAssets, classValue, exposure0, netDelta0] = await Promise.all([
+        r('classToken'), r('poolShares'), r('hedgeActive'), r('hedgeSize'), r('hedgeStrike'), r('marginAssets'), r('classValue'), r('exposure0'), r('netDelta0'),
+      ]);
+      res.hedge = { address: hm, token, supply: await client.readContract({ address: token as Address, abi: ClassTokenAbi, functionName: 'totalSupply' }), poolShares, active, size, strike, marginAssets, classValue, exposure0, netDelta0 };
+    }
+    return json(c, res);
+  });
+
+  app.get('/verified/:addr', async (c) => {
+    if (!d.verifiedGate) return json(c, { verified: false, available: false });
+    const verified = await client.readContract({ address: d.verifiedGate, abi: CoinbaseVerifiedGateAbi, functionName: 'isVerified', args: [c.req.param('addr') as Address] });
+    return json(c, { verified, available: true });
+  });
+
+  // ---------------------------------------------------------------- Brevis (release 4)
+  app.get('/brevis/records', (c) =>
+    json(c, {
+      imports: eventsByName(db, 'Imported'),
+      backtests: eventsByName(db, 'BacktestVerified'),
+    }),
+  );
+
+  if (deps.local) {
+    /** Local only: Coinbase-attester stand-in issues + indexes a "Verified Account" attestation. */
+    app.post('/dev/coinbase-verify', async (c) => {
+      try {
+        const { address } = await c.req.json();
+        return json(c, await deps.verify!(address));
+      } catch (e) {
+        return json(c, { error: (e as Error).message }, 400);
+      }
+    });
+  }
+  if (deps.demo) {
+    /** Demo (local + testnet): the Brevis bridge proves a curator's history from the legacy passport deployment. */
+    app.post('/dev/brevis/import', async (c) => {
+      try {
+        const { curator } = await c.req.json();
+        return json(c, await deps.brevis!(['import', '-curator', curator]));
+      } catch (e) {
+        return json(c, { error: (e as Error).message }, 400);
+      }
+    });
+    /** Local only: private backtest of a range strategy over the venue pool's swap history. */
+    app.post('/dev/brevis/backtest', async (c) => {
+      try {
+        const b = await c.req.json();
+        const args = ['backtest'];
+        for (const k of ['k-ticks', 't-ticks', 'salt', 'min-ticks', 'max-ticks', 'max-rebalances', 'notional']) {
+          if (b[k] !== undefined) args.push(`-${k}`, String(b[k]));
+        }
+        if (b.dryRun) args.push('-dry-run');
+        return json(c, await deps.brevis!(args));
+      } catch (e) {
+        return json(c, { error: (e as Error).message }, 400);
+      }
+    });
+  }
+
   if (deps.local) {
     /** Local only: move chain time forward (epochs are 24h) and refresh the oracle. */
     app.post('/dev/advance', async (c) => {
@@ -205,6 +335,9 @@ export function buildApi(deps: Deps) {
       await deps.onAdvance?.();
       return json(c, { advanced: seconds });
     });
+  }
+  if (deps.demo) {
+    /** Demo (local + testnet): mint test tokens. */
     app.post('/dev/faucet', async (c) => {
       const { address } = await c.req.json();
       await deps.faucet?.(address);

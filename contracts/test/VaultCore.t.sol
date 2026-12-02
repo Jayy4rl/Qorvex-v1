@@ -288,12 +288,12 @@ contract VaultIntentTest is QorvexFixture {
         vault.executeIntent(i, sig);
     }
 
-    function test_intent_nettingFloorUnsupported() public {
+    function test_intent_rebateFloorRequiresNetting() public {
         (int24 l, int24 u) = centredRange(300);
         RebalanceIntent memory i = makeIntent(l, u);
         i.minFeeOutBps = 5;
         bytes memory sig = signIntent(i);
-        vm.expectRevert(QorvexVaultBase.NettingUnavailable.selector);
+        vm.expectRevert(QorvexVaultBase.NettingRequired.selector);
         vault.executeIntent(i, sig);
     }
 

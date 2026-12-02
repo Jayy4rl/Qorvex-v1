@@ -21,3 +21,7 @@ export const usePassport = (curator?: string) =>
   useQuery({ queryKey: ['passport', curator], queryFn: () => api<any>(`/curators/${curator}/passport`), enabled: !!curator, refetchInterval: 8000 });
 export const useAlerts = (vault?: string) =>
   useQuery({ queryKey: ['alerts', vault], queryFn: () => api<any[]>(`/alerts${vault ? `?vault=${vault}` : ''}`), refetchInterval: 4000 });
+
+/** Service capabilities: `demo` (faucet, Brevis bridge) on local chains and testnets, `local` (time travel) on anvil. */
+export const useHealth = () =>
+  useQuery({ queryKey: ['health'], queryFn: () => api<{ chainId: number; local: boolean; demo: boolean }>('/health'), staleTime: 60_000 });

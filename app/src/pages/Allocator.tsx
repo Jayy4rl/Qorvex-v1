@@ -28,6 +28,7 @@ function MorphoPanel() {
   const { run, busy } = useTx();
   const [amt, setAmt] = useState('20000');
   const [dep, setDep] = useState('50000');
+  const [gate, setGate] = useState({ minTier: '', haircut: '', buffer: '' });
   const mv = d.morphoVault as Address | undefined;
   const ad = d.morphoAdapter as Address | undefined;
   const reads = useReadContracts({
@@ -85,6 +86,21 @@ function MorphoPanel() {
             <button className="btn primary" disabled={!isAlloc || busy} onClick={() => run('Allocate', { address: mv, abi: MORPHO_ABI, functionName: 'allocate', args: [ad, '0x', parseUnits(amt, 6)] })}>Allocate</button>
             <button className="btn" disabled={!isAlloc || busy} onClick={() => run('Deallocate', { address: mv, abi: MORPHO_ABI, functionName: 'deallocate', args: [ad, '0x', parseUnits(amt, 6)] })}>Deallocate</button>
           </div>
+        </div>
+      </div>
+      <div className="field" style={{ marginTop: 12 }}>
+        <label>Adapter risk parameters (Morpho vault owner)</label>
+        <div className="row" style={{ flexWrap: 'nowrap' }}>
+          <input placeholder={`min tier (${String(r[2] ?? 0)})`} value={gate.minTier} onChange={(e) => setGate({ ...gate, minTier: e.target.value })} />
+          <input placeholder={`haircut bps (${String(r[3] ?? 0)}, ≤2000)`} value={gate.haircut} onChange={(e) => setGate({ ...gate, haircut: e.target.value })} />
+          <input placeholder="dealloc buffer bps (≤1000)" value={gate.buffer} onChange={(e) => setGate({ ...gate, buffer: e.target.value })} />
+          <button
+            className="btn"
+            disabled={!address || busy || !gate.minTier || !gate.haircut || !gate.buffer}
+            onClick={() => run('Set adapter params', { address: ad, abi: MorphoAdapterAbi, functionName: 'setParams', args: [Number(gate.minTier), Number(gate.haircut), Number(gate.buffer)] })}
+          >
+            Save
+          </button>
         </div>
       </div>
       <p className="muted" style={{ fontSize: 12 }}>Allocation swaps part of the single asset into the pair inside one PoolManager unlock and deposits; deallocation redeems and zaps back. The Qorvex vault’s exit parity applies to the adapter like any depositor.</p>

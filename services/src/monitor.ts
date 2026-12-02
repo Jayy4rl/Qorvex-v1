@@ -61,6 +61,18 @@ export class Monitor {
       case 'BondSlashed':
         this.raise(e.address, 'critical', 'bond-slashed', `${a.shares} bond shares slashed to depositors`);
         break;
+      case 'Objected':
+        this.raise(undefined, 'info', 'depositor-objection', `Depositors object to change #${a.changeId}: ${a.total} shares locked`);
+        break;
+      case 'ChangeBlockedByDepositors':
+        this.raise(a.vault, 'critical', 'change-blocked', `Change #${a.id} blocked by depositor vote`);
+        break;
+      case 'HedgeUnavailable':
+        this.raise(undefined, 'warning', 'hedge-unavailable', `Hedged class could not reach Panoptic (${e.address}): class is unhedged until the next rehedge`);
+        break;
+      case 'Imported':
+        this.raise(undefined, 'info', 'record-imported', `Brevis-proven record imported for ${a.curator}: ${a.epochs} epochs`);
+        break;
       case 'WithdrawQueued':
         this.raise(e.address, 'info', 'exit-queued', `Exit request ${a.requestId} queued (${a.shares} shares)`);
         break;
