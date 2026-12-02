@@ -358,7 +358,7 @@ async function release34(alice: ReturnType<typeof wallet>) {
   // Submitter tip: curator escrows shares and signs a tip with an intent; the submitter is paid
   {
     const ck = wallet(keys.curatorKey);
-    const [a0, a1] = amts(2n * 10n ** 18n, 6000n * 10n ** 6n);
+    const [a0, a1] = amts(5n * 10n ** 16n, 150n * 10n ** 6n);
     await send(curator, d.token0, erc20Abi, 'approve', [vault, maxUint256]);
     await send(curator, d.token1, erc20Abi, 'approve', [vault, maxUint256]);
     await send(curator, vault, QorvexVaultAbi, 'deposit', [a0, a1, 0n, 0, curator.account.address]);
