@@ -8,6 +8,7 @@ import { useDeployment, useLedger, useVault, useVaultIntents } from '../lib/hook
 import { alpha, ago, bps, dateTime, ethUsdFromTick, fmt, pair, short, usd } from '../lib/format';
 import { RangeBar, Sparkline, Stat, TierBadge, useTx, useToast, errorText } from '../components/ui';
 import { api } from '../lib/api';
+import { ClassesPanel, MaintenancePanel, VotingPanel } from '../components/VaultExtras';
 
 const PERMIT2_TYPES = {
   PermitBatchTransferFrom: [
@@ -292,6 +293,8 @@ export function VaultPage() {
               <p key={c.id} className="warnbox" style={{ marginTop: 10 }}>Change #{c.id} ({['mandate', 'curator key', 'curator replacement'][Number(c.kind)]}) executes after {dateTime(c.eta)}. You can withdraw at any time before then.</p>
             ))}
           </div>
+          <VotingPanel v={v} />
+          <ClassesPanel v={v} />
           <div className="card" style={{ overflowX: 'auto' }}>
             <h2>Executed intents</h2>
             <table>
@@ -319,6 +322,14 @@ export function VaultPage() {
           <DepositPanel v={v} />
           <WithdrawPanel v={v} />
           <Queue v={v} />
+          <MaintenancePanel v={v} ledger={ledger} />
+          {d.collateralOracle && (
+            <div className="card">
+              <h3>Borrow against your shares</h3>
+              <p className="muted">Vault shares are Morpho Blue collateral, priced by the CollateralOracle at the guarded reference price minus a haircut.</p>
+              <Link className="btn" to="/lend">Open lending</Link>
+            </div>
+          )}
           <div className="card">
             <h3>Ledger</h3>
             <div className="kv">

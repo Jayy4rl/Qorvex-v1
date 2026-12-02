@@ -81,11 +81,15 @@ export function Layout({ children }: { children: ReactNode }) {
           <NavLink to="/" end>Explore vaults</NavLink>
           <NavLink to="/portfolio">Portfolio</NavLink>
           <NavLink to="/migrate">Migrate a position</NavLink>
+          <NavLink to="/swap">Swap (UniswapX)</NavLink>
+          <NavLink to="/lend">Borrow against shares</NavLink>
           <div className="nav-h">Curators</div>
           <NavLink to="/curator">Curator console</NavLink>
+          <NavLink to="/records">Track records (Brevis)</NavLink>
           <div className="nav-h">Risk &amp; capital</div>
           <NavLink to="/sentinel">Sentinel</NavLink>
           <NavLink to="/allocator">Allocators</NavLink>
+          <NavLink to="/governance">Governance</NavLink>
         </nav>
         <DevTools />
         <div className="muted" style={{ fontSize: 11, padding: '12px 8px 0' }}>chain {d.chainId} · hook {short(d.hook)}</div>

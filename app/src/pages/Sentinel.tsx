@@ -4,6 +4,7 @@ import { SentinelModuleAbi } from '@qorvex/sdk';
 import { useAlerts, useDeployment, useVault, useVaults } from '../lib/hooks';
 import { ago, dateTime, ethUsdFromTick, fmt, pctOf, short, usd } from '../lib/format';
 import { Check, RangeBar, Stat, useTx } from '../components/ui';
+import { SentinelPowers } from '../components/SentinelPowers';
 
 function VaultMonitor({ addr }: { addr: string }) {
   const d = useDeployment();
@@ -81,9 +82,9 @@ function VaultMonitor({ addr }: { addr: string }) {
                 <button className="btn" disabled={!canAct || busy} onClick={() => call('Freeze curator', 'freezeCurator', [addr, BigInt(hours * 3600)])}>Freeze curator</button>
               </div>
               <button className="btn" disabled={!canAct || busy} onClick={() => call('Widen to safe range', 'widenToSafeRange', [addr])}>Widen to safe range (±{((1.0001 ** (v.mandate.safeWidthTicks / 2) - 1) * 100).toFixed(1)}%)</button>
-              <button className="btn danger" disabled={!canAct || busy} onClick={() => call('Slash for drawdown breach', 'slashBond', [addr, 2500, false])}>Slash 25% of bond (drawdown breach only)</button>
             </div>
           </div>
+          <SentinelPowers v={v} canAct={canAct} />
           <div className="card">
             <h3>What the sentinel can never do</h3>
             <Check pass rule="Move funds out of the vault" detail="impossible" />
