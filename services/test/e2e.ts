@@ -71,7 +71,9 @@ async function indexed() {
 }
 async function send(w: ReturnType<typeof wallet>, address: Address, abi: any, functionName: string, args: any[] = []) {
   const { request } = await pc.simulateContract({ address, abi, functionName, args, account: w.account });
-  const hash = await w.writeContract(request as any);
+  // concurrent keeper/market transactions can lengthen the path between estimate and inclusion: 30% headroom
+  const gas = ((await pc.estimateContractGas({ address, abi, functionName, args, account: w.account } as any)) * 13n) / 10n;
+  const hash = await w.writeContract({ ...(request as any), gas });
   const r = await pc.waitForTransactionReceipt({ hash });
   if (r.status !== 'success') throw new Error(`${functionName} reverted`);
   return r;

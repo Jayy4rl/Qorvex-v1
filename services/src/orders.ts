@@ -127,7 +127,8 @@ export class Filler {
       args,
       account: this.wallet.account!,
     } as any);
-    const hash = await this.wallet.writeContract(request as any);
+    const gas = ((await this.client.estimateContractGas(request as any)) * 13n) / 10n; // headroom for concurrent state changes
+    const hash = await this.wallet.writeContract({ ...(request as any), gas });
     const r = await this.client.waitForTransactionReceipt({ hash });
     return { hash, ok: r.status === 'success' };
   }

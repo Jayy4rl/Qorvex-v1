@@ -42,7 +42,8 @@ export class Keeper {
 
   private async send(address: Address, abi: any, functionName: string, args: any[] = []) {
     const { request } = await this.client.simulateContract({ address, abi, functionName, args, account: this.wallet.account! });
-    const hash = await this.wallet.writeContract(request as any);
+    const gas = ((await this.client.estimateContractGas(request as any)) * 13n) / 10n; // headroom for concurrent state changes
+    const hash = await this.wallet.writeContract({ ...(request as any), gas });
     const rcpt = await this.client.waitForTransactionReceipt({ hash });
     return { hash, status: rcpt.status };
   }
