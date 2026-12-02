@@ -51,7 +51,8 @@ async function main() {
     else console.warn('[prices] PRICE_MODE=chainlink but DATA_STREAMS_API_KEY/SECRET are not set: price pushing disabled (anyone else may push reports)');
   } else if (cfg.priceMode === 'local') {
     if (!d.dataStreamsVerifier) throw new Error('local price mode needs dataStreamsVerifier in the deployment file');
-    reports = new LocalDonSigner(publicClient, d.dataStreamsVerifier, venuePriceSource(publicClient, d, poolIdOf(venueKey)));
+    if (!cfg.local && !cfg.oracleKeys?.length) throw new Error('PRICE_MODE=local on a public chain needs ORACLE_SIGNER_KEYS (the operator-held oracle set)');
+    reports = new LocalDonSigner(publicClient, d.dataStreamsVerifier, venuePriceSource(publicClient, d, poolIdOf(venueKey)), cfg.oracleKeys);
   }
 
   const orders = d.uniswapXReactor ? new OrderBook(publicClient, db, d) : undefined;
@@ -64,8 +65,9 @@ async function main() {
 
   let market: MarketSimulator | undefined;
   let bot: CuratorBot | undefined;
-  if (cfg.local) {
-    const mw = wallet(cfg.marketSimKey ?? ANVIL_KEYS.market)!;
+  if (cfg.demo) {
+    const mw = wallet(cfg.marketSimKey ?? (cfg.local ? ANVIL_KEYS.market : undefined));
+    if (!mw) throw new Error('DEMO=1 needs MARKET_SIM_KEY');
     market = new MarketSimulator(publicClient, mw, d, qorvexKey, venueKey, 25, orders);
     await market.init();
     if (cfg.curatorBotKey && d.demoVault) {
@@ -81,18 +83,19 @@ async function main() {
     relay,
     monitor,
     local: cfg.local,
+    demo: cfg.demo,
     orders,
     verify: cfg.local
       ? (to: Address) => coinbaseVerify(publicClient, wallet(ANVIL_KEYS.coinbaseAttester)!, wallet(ANVIL_KEYS.deployer)!, d, to)
       : undefined,
-    brevis: cfg.local ? (args: string[]) => runBrevisBridge(args, cfg.rpcUrl) : undefined,
+    brevis: cfg.demo ? (args: string[]) => runBrevisBridge(args, cfg.rpcUrl, cfg.deploymentPath) : undefined,
     onAdvance: async () => {
       const now = Number((await publicClient.getBlock()).timestamp);
       await keeper?.pushPrice(now, true);
       await keeper?.tick();
     },
     faucet: async (to: Address) => {
-      const w = wallet(cfg.marketSimKey ?? ANVIL_KEYS.market)!;
+      const w = wallet(cfg.marketSimKey ?? ANVIL_KEYS.market)!; // test tokens: anyone may mint
       for (const [t, amt] of [[d.weth, 100n * 10n ** 18n], [d.usdc, 300_000n * 10n ** 6n]] as const) {
         const hash = await w.writeContract({ address: t, abi: LocalTokenAbi, functionName: 'mint', args: [to, amt], chain: w.chain, account: w.account! });
         await publicClient.waitForTransactionReceipt({ hash });
@@ -100,7 +103,7 @@ async function main() {
     },
   });
   serve({ fetch: app.fetch, port: cfg.port });
-  console.log(`[api] listening on :${cfg.port} (chain ${d.chainId}, local=${cfg.local})`);
+  console.log(`[api] listening on :${cfg.port} (chain ${d.chainId}, local=${cfg.local}, demo=${cfg.demo})`);
 
   void indexer.start(cfg.pollMs);
   // Single serialized loop for transactions from the service's accounts.

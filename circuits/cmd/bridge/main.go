@@ -109,7 +109,7 @@ func main() {
 			src = common.HexToAddress(*source)
 		}
 		cur := common.HexToAddress(*curator)
-		epochs, err := readEpochs(ctx, ec, src, cur)
+		epochs, err := readEpochs(ctx, ec, src, cur, startBlock(dep))
 		if err != nil {
 			fail(err)
 		}
@@ -136,7 +136,7 @@ func main() {
 		if err != nil {
 			fail(err)
 		}
-		pts, err := readSwaps(ctx, ec, pm, poolID)
+		pts, err := readSwaps(ctx, ec, pm, poolID, startBlock(dep))
 		if err != nil {
 			fail(err)
 		}
@@ -199,13 +199,44 @@ func envOr(k, d string) string {
 	return d
 }
 
+func startBlock(dep deployment) uint64 {
+	if v, ok := dep["startBlock"].(float64); ok {
+		return uint64(v)
+	}
+	return 0
+}
+
+// filterLogs queries [from, head] in bounded chunks (public RPCs cap eth_getLogs ranges).
+func filterLogs(ctx context.Context, ec *ethclient.Client, q ethereum.FilterQuery, from uint64) ([]types.Log, error) {
+	head, err := ec.BlockNumber(ctx)
+	if err != nil {
+		return nil, err
+	}
+	const chunk = 2000
+	var out []types.Log
+	for lo := from; lo <= head; lo += chunk {
+		hi := lo + chunk - 1
+		if hi > head {
+			hi = head
+		}
+		q.FromBlock = new(big.Int).SetUint64(lo)
+		q.ToBlock = new(big.Int).SetUint64(hi)
+		logs, err := ec.FilterLogs(ctx, q)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, logs...)
+	}
+	return out, nil
+}
+
 // readEpochs returns the curator's latest run of consecutive EpochAttested epochs (at most MaxEpochs).
-func readEpochs(ctx context.Context, ec *ethclient.Client, src, curator common.Address) ([]trackrecord.Epoch, error) {
+func readEpochs(ctx context.Context, ec *ethclient.Client, src, curator common.Address, from uint64) ([]trackrecord.Epoch, error) {
 	topic := crypto.Keccak256Hash([]byte("EpochAttested(address,address,uint64,bytes32,(uint64,uint256,int256,uint256,uint32,uint32,uint256))"))
-	logs, err := ec.FilterLogs(ctx, ethereum.FilterQuery{
+	logs, err := filterLogs(ctx, ec, ethereum.FilterQuery{
 		Addresses: []common.Address{src},
 		Topics:    [][]common.Hash{{topic}, nil, {common.BytesToHash(curator.Bytes())}},
-	})
+	}, from)
 	if err != nil {
 		return nil, err
 	}
@@ -244,9 +275,9 @@ func venuePoolID(dep deployment) (common.Hash, error) {
 }
 
 // readSwaps samples up to MaxPoints swaps of the pool, evenly over its history, keeping block order strict.
-func readSwaps(ctx context.Context, ec *ethclient.Client, pm common.Address, poolID common.Hash) ([]backtest.Point, error) {
+func readSwaps(ctx context.Context, ec *ethclient.Client, pm common.Address, poolID common.Hash, from uint64) ([]backtest.Point, error) {
 	topic := crypto.Keccak256Hash([]byte("Swap(bytes32,address,int128,int128,uint160,uint128,int24,uint24)"))
-	logs, err := ec.FilterLogs(ctx, ethereum.FilterQuery{Addresses: []common.Address{pm}, Topics: [][]common.Hash{{topic}, {poolID}}})
+	logs, err := filterLogs(ctx, ec, ethereum.FilterQuery{Addresses: []common.Address{pm}, Topics: [][]common.Hash{{topic}, {poolID}}}, from)
 	if err != nil {
 		return nil, err
 	}

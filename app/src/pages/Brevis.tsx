@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useAccount } from 'wagmi';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useDeployment, usePassport, useVaults } from '../lib/hooks';
+import { useDeployment, useHealth, usePassport, useVaults } from '../lib/hooks';
 import { api } from '../lib/api';
 import { ago, short } from '../lib/format';
 import { Stat, TierBadge, useToast, errorText } from '../components/ui';
@@ -23,7 +23,8 @@ export function TrackRecord() {
   const [busy, setBusy] = useState(false);
   const [last, setLast] = useState<any>(null);
   const [bt, setBt] = useState({ 'k-ticks': 600, 't-ticks': 300, salt: Math.floor(Math.random() * 1e9), 'min-ticks': 50, 'max-ticks': 2000, 'max-rebalances': 16 });
-  const local = d.chainId === 31337;
+  const { data: health } = useHealth();
+  const local = !!health?.demo; // the Brevis bridge runs with the demo services (local chain or testnet)
   const call = async (path: string, body: any, label: string) => {
     setBusy(true);
     try {
@@ -46,7 +47,7 @@ export function TrackRecord() {
           <p className="muted" style={{ marginTop: 0 }}>
             A Brevis circuit proves your consecutive <code>EpochAttested</code> history on another passport deployment (alpha index, drawdown,
             TVL); TrackRecordImporter credits it to your passport (capped at 90 imported epochs).
-            {local && <> Locally the source is a second passport deployment ({short(d.legacyPassport)}) standing in for another chain.</>}
+            {local && d.legacyPassport && <> Here the source is a second passport deployment ({short(d.legacyPassport)}) standing in for another chain.</>}
           </p>
           {pp && (
             <div className="grid g3" style={{ marginBottom: 10 }}>

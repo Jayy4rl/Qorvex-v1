@@ -32,6 +32,7 @@ interface Deps {
   relay: IntentRelay;
   monitor: Monitor;
   local: boolean;
+  demo?: boolean;
   onAdvance?: () => Promise<void>;
   faucet?: (to: Address) => Promise<void>;
   orders?: OrderBook;
@@ -65,7 +66,7 @@ export function buildApi(deps: Deps) {
   const app = new Hono();
   app.use('*', cors());
 
-  app.get('/health', async (c) => json(c, { ok: true, block: await client.getBlockNumber(), indexedBlock: Number(getMeta(db, 'lastBlock') ?? -1), vaults: deps.indexer.vaultList().length }));
+  app.get('/health', async (c) => json(c, { ok: true, chainId: d.chainId, local: deps.local, demo: !!deps.demo, block: await client.getBlockNumber(), indexedBlock: Number(getMeta(db, 'lastBlock') ?? -1), vaults: deps.indexer.vaultList().length }));
   app.get('/deployment', (c) => json(c, d));
 
   async function summary(v: Address) {
@@ -298,7 +299,9 @@ export function buildApi(deps: Deps) {
         return json(c, { error: (e as Error).message }, 400);
       }
     });
-    /** Local only: the Brevis bridge proves a curator's history from the legacy passport deployment. */
+  }
+  if (deps.demo) {
+    /** Demo (local + testnet): the Brevis bridge proves a curator's history from the legacy passport deployment. */
     app.post('/dev/brevis/import', async (c) => {
       try {
         const { curator } = await c.req.json();
@@ -332,6 +335,9 @@ export function buildApi(deps: Deps) {
       await deps.onAdvance?.();
       return json(c, { advanced: seconds });
     });
+  }
+  if (deps.demo) {
+    /** Demo (local + testnet): mint test tokens. */
     app.post('/dev/faucet', async (c) => {
       const { address } = await c.req.json();
       await deps.faucet?.(address);

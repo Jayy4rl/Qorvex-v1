@@ -109,7 +109,9 @@ export class Indexer {
 
   async syncOnce() {
     const head = await this.client.getBlockNumber();
-    let from = BigInt(getMeta(this.db, 'lastBlock') ?? '-1') + 1n;
+    const last = getMeta(this.db, 'lastBlock');
+    // public chains: start at the deployment's block instead of genesis
+    let from = last !== undefined && last !== null ? BigInt(last) + 1n : BigInt(this.d.startBlock ?? 0);
     while (from <= head) {
       const to = from + this.batch - 1n > head ? head : from + this.batch - 1n;
       await this.syncRange(from, to);
