@@ -6,6 +6,7 @@ import {ProtocolConfig} from "../governance/ProtocolConfig.sol";
 import {TrancheManager} from "./TrancheManager.sol";
 import {HedgeModule, IPanopticPool, ISFPM} from "./HedgeModule.sol";
 import {CoinbaseVerifiedGate} from "./CoinbaseVerifiedGate.sol";
+import {TrancheDeployer, HedgeDeployer} from "./ClassModuleDeployers.sol";
 
 interface IFactoryFlag {
     function isVault(address) external view returns (bool);
@@ -23,6 +24,8 @@ contract ShareClassFactory {
     CoinbaseVerifiedGate public immutable verifiedGate;
     IPanopticPool public immutable panoptic; // Panoptic pool of the launch pair (zero: hedged class unavailable)
     ISFPM public immutable sfpm;
+    TrancheDeployer public immutable trancheDeployer;
+    HedgeDeployer public immutable hedgeDeployer;
 
     event TrancheManagerCreated(address indexed vault, address manager, uint16 juniorAlphaShareBps, uint16 maxCoverBps);
     event HedgeModuleCreated(address indexed vault, address module);
@@ -47,6 +50,8 @@ contract ShareClassFactory {
         verifiedGate = _gate;
         panoptic = _panoptic;
         sfpm = _sfpm;
+        trancheDeployer = new TrancheDeployer();
+        hedgeDeployer = new HedgeDeployer();
     }
 
     function createTrancheManager(address vault, uint16 juniorAlphaShareBps, uint16 maxCoverBps)
@@ -55,7 +60,7 @@ contract ShareClassFactory {
     {
         if (!vaultFactory.isVault(vault)) revert NotVault();
         if (juniorAlphaShareBps > 9000 || maxCoverBps > 5000) revert BadParams();
-        m = new TrancheManager(vault, juniorAlphaShareBps, maxCoverBps, verifiedGate);
+        m = trancheDeployer.deploy(vault, juniorAlphaShareBps, maxCoverBps, verifiedGate);
         config.allowClassModule(address(m), true);
         emit TrancheManagerCreated(vault, address(m), juniorAlphaShareBps, maxCoverBps);
     }
@@ -67,7 +72,7 @@ contract ShareClassFactory {
         if (!vaultFactory.isVault(vault)) revert NotVault();
         if (address(panoptic) == address(0)) revert HedgingUnavailable();
         if (marginBps == 0 || marginBps > 8000 || itmTicks <= 0) revert BadParams();
-        h = new HedgeModule(vault, guard, registry, config, panoptic, sfpm, marginBps, rehedgeBps, itmTicks);
+        h = hedgeDeployer.deploy(vault, guard, registry, config, panoptic, sfpm, marginBps, rehedgeBps, itmTicks);
         config.allowClassModule(address(h), true);
         emit HedgeModuleCreated(vault, address(h));
     }

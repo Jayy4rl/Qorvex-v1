@@ -177,6 +177,7 @@ contract DeployLocal is LocalIntegrations, QorvexDeployment {
         router.setManager(v3.npm, true);
         d.importer.setVk(VK_TRACKRECORD, true);
         d.backtests.setVk(VK_BACKTEST, true);
+        d.filler.setOperator(vm.addr(vm.deriveKey(MNEMONIC, 9)), true); // the services' keeper fills UniswapX orders
 
         // Fund demo users.
         address[4] memory users = [vm.addr(r.curatorPk), vm.addr(r.alicePk), vm.addr(r.allocatorPk), vm.addr(r.sentinelPk)];
