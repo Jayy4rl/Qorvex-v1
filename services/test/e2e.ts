@@ -150,8 +150,13 @@ async function main() {
   const b0b = (await pc.readContract({ address: t0, abi: erc20Abi, functionName: 'balanceOf', args: [alice.account.address] })) as bigint;
   ok(b0b > b0, 'instant withdrawal paid out');
   await indexed();
-  const pf = await api(`/portfolio/${alice.account.address}`);
-  const pos = pf.positions?.[0];
+  // the indexer may still be on the withdrawal's block: wait until the portfolio reflects it
+  let pos: any;
+  for (let i = 0; i < 20; i++) {
+    pos = (await api(`/portfolio/${alice.account.address}`)).positions?.[0];
+    if (pos && Math.abs(Number(pos.positionValue) / Number(pos.hodlValue) - 1) < 0.02) break;
+    await sleep(500);
+  }
   ok(pos && Math.abs(Number(pos.positionValue) / Number(pos.hodlValue) - 1) < 0.02, `portfolio: value ${pos?.positionValue} vs value-had-you-held ${pos?.hodlValue} (alpha ${pos?.alphaBps} bps)`);
 
   // 6. migrate a Uniswap v3 position (real v3 artifacts) in one transaction
@@ -365,12 +370,21 @@ async function release34(alice: ReturnType<typeof wallet>) {
     await send(curator, d.token1, erc20Abi, 'approve', [vault, maxUint256]);
     await send(curator, vault, QorvexVaultAbi, 'deposit', [a0, a1, 0n, 0, curator.account.address]);
     await send(curator, vault, QorvexVaultAbi, 'fundTips', [10n ** 18n]);
-    const s = await readVaultState(pc as any, d, vault);
+    let s = await readVaultState(pc as any, d, vault);
+    // respect the mandate's minimum interval since the last rebalance (the demo bot may just have acted)
+    const wait = Number(s.lastRebalanceAt) + s.mandate.minRebalanceInterval - Number((await pc.getBlock()).timestamp);
+    if (wait > 0) await api('/dev/advance', { method: 'POST', body: JSON.stringify({ seconds: wait + 5 }) });
+    s = await readVaultState(pc as any, d, vault);
     const now = Number((await pc.getBlock()).timestamp);
-    const half = Math.min(s.mandate.maxWidthTicks / 2, Math.max(300, s.mandate.minWidthTicks / 2));
-    const c = alignTick(s.consensus.refTick, s.poolKey.tickSpacing);
+    // same range as the bot would choose: keep the width, shift towards the reference within maxMoveBps
+    const spacing = s.poolKey.tickSpacing;
+    const width = s.tickUpper - s.tickLower;
+    const oldCentre = (s.tickLower + s.tickUpper) / 2;
+    const maxShift = Math.floor((width * s.mandate.maxMoveBps) / 10_000 / spacing) * spacing;
+    const shift = Math.max(-maxShift, Math.min(maxShift, alignTick(s.consensus.refTick, spacing) - oldCentre));
+    const lower = alignTick(oldCentre + shift - width / 2, spacing);
     const intent = {
-      vault, poolId: s.poolId, tickLower: c - alignTick(half, s.poolKey.tickSpacing), tickUpper: c + alignTick(half, s.poolKey.tickSpacing),
+      vault, poolId: s.poolId, tickLower: lower, tickUpper: lower + width,
       maxSlippageBps: Math.min(30, s.mandate.priceToleranceBps), minFeeOutBps: 0, validAfter: BigInt(now), validUntil: BigInt(now + 900), nonce: randomNonce(),
     };
     const sig = await signIntent(ck, ck.account, d.chainId, d.intentVerifier, intent);
@@ -384,7 +398,8 @@ async function release34(alice: ReturnType<typeof wallet>) {
       const after = (await pc.readContract({ address: vault, abi: QorvexVaultAbi, functionName: 'balanceOf', args: [me] })) as bigint;
       ok(paid.length === 1 && after - before === tip, 'submitter executed the intent and received the curator-signed tip');
     } catch (e) {
-      console.log('   (tip intent:', (e as Error).message.split('\n')[0], ')');
+      const r = (e as any).walk?.((x: any) => x?.data?.errorName);
+      console.log('   (tip intent:', r?.data?.errorName ?? '', (r?.data?.args ?? []).map(String).join(','), (e as Error).message.split('\n')[0], ')');
       ok(false, 'tip-bearing intent executed');
     }
   }
