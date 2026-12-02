@@ -61,6 +61,64 @@ export const MigrationRouterAbi = [
   },
   {
     "type": "function",
+    "name": "lpVaultKind",
+    "inputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint8",
+        "internalType": "enum MigrationRouter.LpVaultKind"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "migrateLpVault",
+    "inputs": [
+      {
+        "name": "lpVault",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "lpShares",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "vault",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "minShares",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "gammaMins",
+        "type": "uint256[4]",
+        "internalType": "uint256[4]"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "shares",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "migrateV3",
     "inputs": [
       {
@@ -167,6 +225,24 @@ export const MigrationRouterAbi = [
   },
   {
     "type": "function",
+    "name": "setLpVault",
+    "inputs": [
+      {
+        "name": "lpVault",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "kind",
+        "type": "uint8",
+        "internalType": "enum MigrationRouter.LpVaultKind"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "setManager",
     "inputs": [
       {
@@ -208,6 +284,25 @@ export const MigrationRouterAbi = [
       }
     ],
     "stateMutability": "view"
+  },
+  {
+    "type": "event",
+    "name": "LpVaultAllowed",
+    "inputs": [
+      {
+        "name": "lpVault",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "kind",
+        "type": "uint8",
+        "indexed": false,
+        "internalType": "enum MigrationRouter.LpVaultKind"
+      }
+    ],
+    "anonymous": false
   },
   {
     "type": "event",

@@ -359,3 +359,6 @@ export function toSafeTransactionBuilder(policy: CompiledRolesPolicy, ctx: Pick<
     transactions: policy.calls.map((c) => ({ to: c.to, value: c.value, data: c.data })),
   };
 }
+
+/** Zodiac Roles v2 ABI (re-exported from zodiac-roles-sdk). */
+export { rolesAbi };

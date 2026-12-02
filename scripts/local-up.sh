@@ -20,6 +20,16 @@ echo "deploying contracts…"
 (cd "$ROOT/contracts" && forge script script/DeployLocal.s.sol --rpc-url "$RPC_URL" --broadcast --private-key "$DEPLOYER_KEY" > "$STATE/deploy.log" 2>&1) \
   || { tail -30 "$STATE/deploy.log"; exit 1; }
 grep -E "demo vault" "$STATE/deploy.log" || true
+echo "deploying release 3/4 integrations (Morpho Blue, Gamma, Arrakis, Zodiac, share classes, legacy passport)…"
+(cd "$ROOT/contracts" && forge script script/DeployLocalExtras.s.sol --rpc-url "$RPC_URL" --broadcast > "$STATE/deploy-extras.log" 2>&1) \
+  || { tail -30 "$STATE/deploy-extras.log"; exit 1; }
+
+if command -v go >/dev/null 2>&1; then
+  echo "building the local Brevis bridge…"
+  (cd "$ROOT/circuits" && go build -o bin/bridge ./cmd/bridge) || echo "warning: Brevis bridge build failed (Brevis features disabled)"
+else
+  echo "warning: Go not found: the local Brevis bridge (track-record import, ZK backtests) is disabled"
+fi
 
 echo "starting services on :8787…"
 rm -f "$STATE"/qorvex.db*

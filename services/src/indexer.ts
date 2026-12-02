@@ -6,6 +6,12 @@ import {
   PassportAttesterAbi,
   PriceGuardAbi,
   IntentBoardAbi,
+  MandateVotingAbi,
+  TrackRecordImporterAbi,
+  BacktestVerifierAbi,
+  QorvexFillerAbi,
+  TrancheManagerAbi,
+  HedgeModuleAbi,
   type Deployment,
 } from '@qorvex/sdk';
 import { getMeta, setMeta, toJson, type Db } from './db.js';
@@ -33,6 +39,7 @@ export interface IndexedEvent {
  */
 export class Indexer {
   private vaults = new Set<string>();
+  private classModules = new Map<string, 'tranches' | 'hedge'>();
   private poolIds = new Set<string>();
   private blockTs = new Map<bigint, number>();
   private listeners: Listener[] = [];
@@ -42,6 +49,10 @@ export class Indexer {
     for (const row of db.prepare('SELECT address, pool_id FROM vaults').all() as any[]) {
       this.vaults.add(row.address.toLowerCase());
       this.poolIds.add(row.pool_id);
+    }
+    for (const row of db.prepare("SELECT args FROM events WHERE name = 'ClassModuleSet'").all() as any[]) {
+      const a = JSON.parse(row.args);
+      this.classModules.set(String(a.module).toLowerCase(), Number(a.class_) === 4 ? 'hedge' : 'tranches');
     }
   }
 
@@ -61,6 +72,12 @@ export class Indexer {
     if (a === this.d.passport.toLowerCase()) return PassportAttesterAbi as Abi;
     if (a === this.d.priceGuard.toLowerCase()) return PriceGuardAbi as Abi;
     if (a === this.d.intentBoard.toLowerCase()) return IntentBoardAbi as Abi;
+    if (a === this.d.mandateVoting?.toLowerCase()) return MandateVotingAbi as Abi;
+    if (a === this.d.trackRecordImporter?.toLowerCase()) return TrackRecordImporterAbi as Abi;
+    if (a === this.d.backtestVerifier?.toLowerCase()) return BacktestVerifierAbi as Abi;
+    if (a === this.d.filler?.toLowerCase()) return QorvexFillerAbi as Abi;
+    if (this.classModules.get(a) === 'tranches') return TrancheManagerAbi as Abi;
+    if (this.classModules.get(a) === 'hedge') return HedgeModuleAbi as Abi;
     return undefined;
   }
 
@@ -103,9 +120,16 @@ export class Indexer {
 
   private async syncRange(from: bigint, to: bigint) {
     // Factory first, so vaults created in this range are watched for the rest of it.
-    const core = [this.d.factory, this.d.registry, this.d.passport, this.d.priceGuard, this.d.intentBoard];
+    const core = [
+      this.d.factory, this.d.registry, this.d.passport, this.d.priceGuard, this.d.intentBoard,
+      this.d.mandateVoting, this.d.trackRecordImporter, this.d.backtestVerifier, this.d.filler,
+    ].filter(Boolean) as Address[];
     const coreLogs = await this.client.getLogs({ address: core, fromBlock: from, toBlock: to });
     for (const l of coreLogs) await this.handle(l);
+    if (this.classModules.size > 0) {
+      const classLogs = await this.client.getLogs({ address: [...this.classModules.keys()] as Address[], fromBlock: from, toBlock: to });
+      for (const l of classLogs) await this.handle(l);
+    }
     if (this.vaults.size > 0) {
       const vaultLogs = await this.client.getLogs({ address: [...this.vaults] as Address[], fromBlock: from, toBlock: to });
       for (const l of vaultLogs) await this.handle(l);
@@ -148,6 +172,10 @@ export class Indexer {
     this.db
       .prepare('INSERT OR IGNORE INTO events (id, block, ts, tx, log_index, address, name, args) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
       .run(e.id, e.block, e.ts, e.tx, e.logIndex, e.address, e.name, toJson(e.args));
+    if (e.name === 'ClassModuleSet') {
+      const a = e.args as any;
+      this.classModules.set(String(a.module).toLowerCase(), Number(a.class_) === 4 ? 'hedge' : 'tranches');
+    }
     if (e.name === 'VaultCreated') {
       const a = e.args as any;
       this.vaults.add(a.vault.toLowerCase());
