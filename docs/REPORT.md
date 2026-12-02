@@ -58,14 +58,25 @@ vault's position holds liquidity in its pool, escrowed shares == bond + pending 
 | 8 Withdrawals never depend on the oracle | exits use oracle-free `spotTwap` | `test_withdraw_neverReadsOracle`, `..._oracleOutage...` |
 | 9 Risk-increasing changes only after timelock | `QorvexRegistry` | registry tests |
 
-**SDK — `vitest`: 13 tests** (TickMath port, movedBps/swapToRatio/fee math parity with Solidity, mandate risk
-classification parity, pre-flight, backtest, report encoding).
+**SDK — `vitest`: 21 tests** (TickMath port, movedBps/swapToRatio/fee math parity with Solidity, mandate risk
+classification parity, pre-flight, backtest, report encoding, and the Zodiac compiler: output identical to the
+fixture applied on-chain, Roles call decoding, allowances, coverage of every mandate field).
 
-**Live stack — `services/test/e2e.ts`: 17/17 checks** against anvil + DeployLocal + services: curator bot
-pre-flights, signs and relays an intent; keeper submits; Permit2 deposit; trading fees raise E above 1; epoch
-checkpoint writes an EAS attestation issued by PassportAttester; indexer, portfolio and passport APIs agree;
-instant withdrawal; v3 position migrated in one tx; Morpho allocate/deallocate; risk-increasing mandate change
-queued and vetoed; sentinel derisk; full exit afterwards; alerts raised.
+**Circuits — `go test ./...`:** both Brevis app circuits are solved with gnark's test engine against their exact
+off-chain mirrors (outputs byte-identical, keccak commitments included) and reject inflated outputs, another
+curator's or pool's data, cherry-picked epochs and strategies outside the mandate.
+
+**Live stack — `services/test/e2e.ts`: 34/34 checks** against anvil + DeployLocal + DeployLocalExtras + services:
+curator bot pre-flights, signs and relays an intent; keeper submits; Permit2 deposit; trading fees raise E above 1;
+epoch checkpoint writes an EAS attestation issued by PassportAttester; indexer, portfolio and passport APIs agree;
+instant withdrawal; v3 position migrated in one tx; Morpho Vault V2 allocate/deallocate; senior and junior tranche
+deposits; the verified senior class refuses an unverified wallet, then accepts it after a Coinbase "Verified
+Account" attestation is indexed; hedged-class deposit and redemption; USDC borrowed on Morpho Blue against vault
+shares; Gamma and Arrakis V2 shares migrated; a swapper's UniswapX order filled by the Qorvex filler; the compiled
+Zodiac policy applied through the curator Safe (in-mandate call allowed, outsider approval denied); Brevis track
+record imported (12 epochs credited) and a private backtest verified on-chain; depositors block a risk-increasing
+change by vote; a curator-signed tip paid to the submitter; mandate change vetoed; sentinel derisk; full exit;
+alerts raised.
 
 **App** — every page loads with no console errors (Playwright); in-browser flows verified: Permit2 approvals +
 EIP-712 permit + `depositWithPermit2`, withdrawal, curator EIP-712 intent signing and relay posting.
