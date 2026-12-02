@@ -5,17 +5,23 @@ hook-enforced mandate**; they act only through **signed intents** that anyone ca
 pays them only for beating a HODL benchmark; every epoch is written to an **EAS passport**; and depositors always
 exit **ahead of curator capital**.
 
-This repository implements the UHI11 Hookathon PRD (*Qorvex: Product Requirements Document*, Nov 30 2026),
-release 1 (core vault) in full and the release 2 distribution pieces that can run permissionlessly (EAS
-passports, Morpho Vault V2 adapter, v3/v4/Slipstream migration). See [`docs/REPORT.md`](docs/REPORT.md) for the
-feature-by-feature status, test evidence and open limitations.
+This repository implements the UHI11 Hookathon PRD (*Qorvex: Product Requirements Document*, Nov 30 2026) across
+all four releases: the core vault (1); EAS passports, the Morpho Vault V2 adapter, migration from Uniswap v3/v4,
+Aerodrome Slipstream, Gamma and Arrakis V2, the UniswapX filler and submitter tips (2); netting, senior/junior
+tranches, the Coinbase-verified senior class, the Panoptic-hedged class and depositor voting (3); Brevis track-record
+import and private ZK backtests, the open passport standard, the mandate → Zodiac Roles compiler and vault shares as
+Morpho Blue collateral (4). See [`docs/REPORT.md`](docs/REPORT.md) for the feature-by-feature status, test evidence
+and open limitations.
 
 ```
 contracts/   Foundry project: hook, vault, policy and edge contracts, tests, deploy scripts
-packages/sdk TypeScript SDK: ABIs, EIP-712 intents, mandate pre-flight, math mirror, backtester, Data Streams
-services/    Off-chain layer (holds no funds): indexer + API, intent relay, keeper, price pusher, monitoring
-app/         React app: depositor, curator console, sentinel and allocator views
-scripts/     ABI export, one-command local stack
+packages/sdk TypeScript SDK: ABIs, EIP-712 intents + tips, mandate pre-flight, math mirror, backtester, Data Streams,
+             UniswapX orders, mandate → Zodiac Roles compiler
+services/    Off-chain layer (holds no funds): indexer + API, intent relay, keeper, price pusher, monitoring,
+             UniswapX order book + filler, share-class upkeep, local Coinbase/Brevis stand-ins
+circuits/    Brevis app circuits (track-record import, private backtest) + local bridge (Go)
+app/         React app: depositor, curator console, sentinel, allocator, swap, lending, governance views
+scripts/     ABI export, third-party fixture build, one-command local stack
 ```
 
 ## Architecture
@@ -49,7 +55,8 @@ Every path that moves funds ends in a contract check:
 
 ## Quick start (local, everything real except the chain)
 
-Requirements: Foundry ≥ 1.0 (forge/anvil/cast), Node 22.5+ (uses `node:sqlite`).
+Requirements: Foundry ≥ 1.0 (forge/anvil/cast), Node 22.5+ (uses `node:sqlite`), Go ≥ 1.22 (optional: the local
+Brevis bridge; without it the Brevis features are disabled).
 
 ```bash
 git clone --recurse-submodules <repo> && cd Qorvex-v1
@@ -71,10 +78,14 @@ cd contracts && npm install && forge build && cd ..
 npm run dev:app
 ```
 
-`local-up.sh` starts anvil, runs `script/DeployLocal.s.sol` and starts the services on `:8787`. The local
+`local-up.sh` starts anvil, runs `script/DeployLocal.s.sol` and `script/DeployLocalExtras.s.sol`, builds the Brevis
+bridge and starts the services on `:8787`. The extras add a Morpho Blue market against vault shares, Gamma and Arrakis
+V2 vaults holding liquidity to migrate, a curator Safe with Zodiac Roles v2.1, share-class modules on the demo vault
+and a second passport deployment (the import source). The local
 deployment contains the real Uniswap v4 PoolManager/PositionManager, Permit2, EAS, Chainlink's Data Streams
-`Verifier`/`VerifierProxy` (configured with a local oracle set standing in for the DON), Uniswap v3 (published
-artifacts), Morpho Vault V2 and a deep vanilla WETH/USDC v4 pool as swap venue, plus a first curator vault. The
+`Verifier`/`VerifierProxy` (configured with a local oracle set standing in for the DON), Uniswap v3 + SwapRouter02
+(published artifacts), UniswapX's ExclusiveDutchOrderReactor, Panoptic v1, Coinbase's AttestationIndexer, Morpho
+Vault V2 and a deep vanilla WETH/USDC v4 pool as swap venue, plus a first curator vault. The
 services then run a market simulator (random-walk trading that pays LP fees), the keeper (Data Streams-format
 reports, due intents, checkpoints, queue processing) and a demo curator strategy bot built on the SDK.
 
@@ -88,16 +99,24 @@ Sentinel, Allocator). The sidebar has **+1h / +1 day** buttons (epochs are 24 h)
 cd contracts && forge test
 ```
 
-100 tests across 13 suites: hook permissions, price guard (real Chainlink verifier, forged/stale reports),
+153+ tests across 23+ suites: hook permissions, price guard (real Chainlink verifier, forged/stale reports),
 deposits (pro-rata, Permit2, zap, capacity, donations), intents (EIP-712, ERC-1271, replay, tampering, every
 mandate rule, rejection recording), withdrawals and exit parity (instant, queued, curator junior, hook-level
 enforcement, oracle outage), checkpoints (alpha-only fees, high-water mark, EAS attestation chaining, no fee on
 beta), sentinel/dead-man/slashing, registry timelocks/vetoes/fee settlement, Morpho Vault V2 allocate/deallocate,
 Uniswap v3 and v4 migrations, Reactive react→callback end to end, library fuzzing, and a stateful invariant suite
-(solvency, high-water mark monotonic, only-vault liquidity, escrow accounting).
+(solvency, high-water mark monotonic, only-vault liquidity, escrow accounting). Release 3/4 suites run against
+the real third-party code: depositor voting and tips, tranches, UniswapX netting (ExclusiveDutchOrderReactor +
+Permit2), the verified senior class (Coinbase AttestationIndexer), the hedged class (Panoptic v1), Gamma and Arrakis V2
+migrations, Morpho Blue lending against shares, open passport + Brevis apps, and the SDK-compiled Zodiac policy on
+Roles v2.1.1 + Safe 1.3.0.
 
 ```bash
 npm test -w @qorvex/sdk
+```
+
+```bash
+cd circuits && go test ./...
 ```
 
 ```bash
@@ -105,7 +124,9 @@ cd services && npx tsx test/e2e.ts
 ```
 
 The E2E script (needs `local-up.sh` running) drives the live stack: Permit2 deposit → bot intent → fees →
-checkpoint + EAS attestation → withdrawal → v3 migration → Morpho allocation → mandate change + veto → derisk →
+checkpoint + EAS attestation → withdrawal → v3 migration → Morpho allocation → share classes (incl. Coinbase
+verification and the hedged class) → Morpho Blue borrow → Gamma/Arrakis migration → UniswapX fill → Zodiac policy →
+Brevis import + ZK backtest → depositor vote blocks a change → tipped intent → mandate change + veto → derisk →
 full exit, and checks the indexer, portfolio, passport and alert APIs.
 
 ## Deploying to Base
@@ -119,6 +140,16 @@ full exit, and checks the indexer, portfolio, passport and alert APIs.
    `DeployReactiveContract` on Reactive (fund it with REACT). See `script/DeployReactive.s.sol`.
 4. Services: `PRICE_MODE=chainlink` with `DATA_STREAMS_API_KEY/SECRET`, `KEEPER_PRIVATE_KEY`, `DEPLOYMENT` pointing
    at the Base deployment file. The keeper is optional: Reactive and anyone else can call the same functions.
+
+## Third-party fixtures
+
+Panoptic v1, Gamma, Arrakis V2, Zodiac Roles v2.1.1 and Safe 1.3.0 need compiler settings the main Foundry project
+cannot share; their linked artifacts are committed under `contracts/test/fixtures/` and rebuilt from the pinned
+submodules with:
+
+```bash
+./scripts/build-external-fixtures.sh
+```
 
 ## Regenerating ABIs
 
