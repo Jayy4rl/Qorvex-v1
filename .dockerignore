@@ -1,0 +1,16 @@
+**/node_modules
+**/dist
+.git
+.testnet
+.env
+.env.*
+**/*.db
+**/*.db-*
+docs
+contracts/lib
+contracts/out
+contracts/cache
+contracts/broadcast
+circuits/bin
+app/*
+!app/package.json
