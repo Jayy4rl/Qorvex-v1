@@ -37,9 +37,6 @@
 [submodule "contracts/lib/hypervisor"]
 	path = contracts/lib/hypervisor
 	url = https://github.com/GammaStrategies/hypervisor
-[submodule "contracts/lib/arrakis-v2-core"]
-	path = contracts/lib/arrakis-v2-core
-	url = https://github.com/ArrakisFinance/v2-core
 [submodule "contracts/lib/zodiac-roles-v2"]
 	path = contracts/lib/zodiac-roles-v2
 	url = https://github.com/zodiaceco/zodiac-modifier-roles-v2

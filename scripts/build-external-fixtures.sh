@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Rebuilds the third-party contract artifacts in contracts/test/fixtures/ from the pinned submodules.
 #
-# Panoptic v1 (solc 0.8.26, legacy pipeline, external libraries) and Gamma's Hypervisor (solc 0.7.6, OpenZeppelin 3.4)
+# Panoptic v1 (solc 0.8.26, legacy pipeline, external libraries), Gamma's Hypervisor (solc 0.7.6, OpenZeppelin 3.4)
+# and Zodiac Roles v2.1.1 + Safe 1.3.0 (solc 0.8.21)
 # cannot share the main Foundry project's compiler settings (via-IR, OZ 5), so each is compiled with its own settings
 # and the tests deploy the resulting bytecode with vm.deployCode. Panoptic's external libraries are linked at fixed
-# addresses (Panoptic 0xa11c*, Arrakis 0xa22c*, Roles 0xa33c*); the tests place the library code there with vm.etch.
+# addresses (Panoptic 0xa11c*, Roles 0xa33c*); the tests place the library code there with vm.etch.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 C="$ROOT/contracts"
 TMP="$(mktemp -d)"
+N="$C/node_modules"
 trap 'rm -rf "$TMP"' EXIT
 
 extract() { # <artifact> <dest>
@@ -54,37 +56,6 @@ EOF
 (cd "$TMP/gamma" && forge build --use 0.7.6 src/HypervisorFactory.sol)
 for p in HypervisorFactory Hypervisor; do
   extract "$TMP/gamma/out/$p.sol/$p.json" "$C/test/fixtures/gamma/$p.json"
-done
-echo "== Arrakis V2 (solc 0.8.13, OpenZeppelin 4.6)"
-mkdir -p "$C/test/fixtures/arrakis" "$TMP/arrakis"
-cp -r "$C/lib/arrakis-v2-core/contracts" "$TMP/arrakis/src"
-rm -rf "$TMP/arrakis/src/__mocks__"
-N="$C/node_modules"
-cat > "$TMP/arrakis/foundry.toml" <<EOF
-[profile.default]
-src = "src"
-out = "out"
-libs = []
-offline = true
-optimizer = true
-optimizer_runs = 200
-evm_version = "london"
-remappings = [
-  "@openzeppelin/contracts/=$N/arrakis-oz/",
-  "@openzeppelin/contracts-upgradeable/=$N/arrakis-oz-upgradeable/",
-  "@arrakisfi/v3-lib-0.8/=$N/@arrakisfi/v3-lib-0.8/",
-  "@uniswap/v3-core/=$N/@uniswap/v3-core/",
-  "@uniswap/v3-periphery/=$N/arrakis-v3-periphery/",
-]
-allow_paths = ["$N"]
-EOF
-(cd "$TMP/arrakis" && forge build --use 0.8.13 \
-  --libraries src/libraries/Pool.sol:Pool:0x00000000000000000000000000000000000a22c1 \
-  --libraries src/libraries/Position.sol:Position:0x00000000000000000000000000000000000a22c2 \
-  --libraries src/libraries/Underlying.sol:Underlying:0x00000000000000000000000000000000000a22c3 \
-  src/ArrakisV2.sol src/ArrakisV2Factory.sol src/ArrakisV2Beacon.sol)
-for p in ArrakisV2 ArrakisV2Factory ArrakisV2Beacon Pool Position Underlying; do
-  extract "$TMP/arrakis/out/$p.sol/$p.json" "$C/test/fixtures/arrakis/$p.json"
 done
 echo "== Zodiac Roles v2.1.1 (zodiac-roles-sdk-v4.2.0 tag) + Safe 1.3.0"
 mkdir -p "$C/test/fixtures/zodiac" "$TMP/roles/src"

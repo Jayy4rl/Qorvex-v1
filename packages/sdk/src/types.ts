@@ -114,7 +114,6 @@ export interface Deployment {
   mandateRolesCondition?: Address;
   // liquidity managers (migration sources)
   gammaHypervisor?: Address;
-  arrakisVault?: Address;
   poolFee: number;
   tickSpacing: number;
   wethIsToken0: boolean;
@@ -122,7 +121,6 @@ export interface Deployment {
   startBlock?: number;
   /** Testnets: "self" = operator-held oracle set; "chainlink" = Chainlink's VerifierProxy. */
   oracleMode?: 'self' | 'chainlink';
-  arrakisFactory?: Address;
 }
 
 /** Snapshot of a vault's on-chain state used by the apps and the preflight checker. */

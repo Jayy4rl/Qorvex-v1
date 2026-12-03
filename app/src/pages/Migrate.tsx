@@ -65,7 +65,7 @@ export const NPM_ABI = [
   },
 ] as const;
 
-type Source = 'v3' | 'aerodrome' | 'v4' | 'gamma' | 'arrakis';
+type Source = 'v3' | 'aerodrome' | 'v4' | 'gamma';
 
 const ERC20_LP = [
   { type: 'function', name: 'balanceOf', stateMutability: 'view', inputs: [{ name: 'o', type: 'address' }], outputs: [{ type: 'uint256' }] },
@@ -80,13 +80,12 @@ export function Migrate() {
   return (
     <>
       <h1>Migrate an existing position</h1>
-      <p className="sub">Move a Uniswap v3, v4, Aerodrome Slipstream, Gamma or Arrakis position into a Qorvex vault in one transaction. Fees are claimed, the position closed and deposited; your HODL benchmark starts from the tokens actually migrated.</p>
+      <p className="sub">Move a Uniswap v3, v4, Aerodrome Slipstream or Gamma position into a Qorvex vault in one transaction. Fees are claimed, the position closed and deposited; your HODL benchmark starts from the tokens actually migrated.</p>
       <div className="tabs" style={{ marginTop: 16 }}>
         <button className={src === 'v3' ? 'on' : ''} onClick={() => setSrc('v3')}>Uniswap v3</button>
         <button className={src === 'v4' ? 'on' : ''} onClick={() => setSrc('v4')}>Uniswap v4</button>
         <button className={src === 'aerodrome' ? 'on' : ''} onClick={() => setSrc('aerodrome')}>Aerodrome Slipstream</button>
         <button className={src === 'gamma' ? 'on' : ''} onClick={() => setSrc('gamma')}>Gamma vault</button>
-        <button className={src === 'arrakis' ? 'on' : ''} onClick={() => setSrc('arrakis')}>Arrakis V2 vault</button>
       </div>
       {src === 'v3' && <NftMigrate npm={d.v3PositionManager as Address | undefined} label="Uniswap v3" />}
       {src === 'aerodrome' && (
@@ -101,7 +100,6 @@ export function Migrate() {
       )}
       {src === 'v4' && <V4Migrate />}
       {src === 'gamma' && <LpVaultMigrate kind="Gamma" lpVault={d.gammaHypervisor} />}
-      {src === 'arrakis' && <LpVaultMigrate kind="Arrakis V2" lpVault={d.arrakisVault} />}
     </>
   );
 }

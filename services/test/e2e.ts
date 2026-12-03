@@ -282,8 +282,8 @@ async function release34(alice: ReturnType<typeof wallet>) {
     ok((await bal(d.usdc, me)) - u0 === borrow, `borrowed ${Number(borrow) / 1e6} USDC against ${Number(col) / 1e18} vault shares on Morpho Blue`);
   }
 
-  // LM migrations: Gamma Hypervisor and Arrakis V2 shares → vault
-  for (const [name, lp] of [['Gamma', d.gammaHypervisor], ['Arrakis V2', d.arrakisVault]] as const) {
+  // LM migration: Gamma Hypervisor shares → vault
+  for (const [name, lp] of [['Gamma', d.gammaHypervisor]] as const) {
     if (!lp) continue;
     const lpBal = await bal(lp, me);
     const before = (await pc.readContract({ address: vault, abi: QorvexVaultAbi, functionName: 'balanceOf', args: [me] })) as bigint;

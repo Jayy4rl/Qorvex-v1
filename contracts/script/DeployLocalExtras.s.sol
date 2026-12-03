@@ -3,8 +3,6 @@ pragma solidity 0.8.26;
 
 import {console2} from "forge-std/Script.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
-import {LiquidityAmounts} from "@uniswap/v4-periphery/src/libraries/LiquidityAmounts.sol";
 import {IEAS} from "@eas/IEAS.sol";
 import {ISchemaRegistry} from "@eas/ISchemaRegistry.sol";
 import {MarketParams, IMorpho} from "@morpho-blue/interfaces/IMorpho.sol";
@@ -33,57 +31,6 @@ interface IHypervisorL {
     function rebalance(int24, int24, int24, int24, address, uint256[4] memory, uint256[4] memory) external;
 }
 
-struct ArrakisRangeL {
-    int24 lowerTick;
-    int24 upperTick;
-    uint24 feeTier;
-}
-
-struct ArrakisPositionLiquidityL {
-    uint128 liquidity;
-    ArrakisRangeL range;
-}
-
-struct ArrakisSwapPayloadL {
-    bytes payload;
-    address router;
-    uint256 amountIn;
-    uint256 expectedMinReturn;
-    bool zeroForOne;
-}
-
-struct ArrakisRebalanceL {
-    ArrakisPositionLiquidityL[] burns;
-    ArrakisPositionLiquidityL[] mints;
-    ArrakisSwapPayloadL swap;
-    uint256 minBurn0;
-    uint256 minBurn1;
-    uint256 minDeposit0;
-    uint256 minDeposit1;
-}
-
-struct ArrakisInitializePayloadL {
-    uint24[] feeTiers;
-    address token0;
-    address token1;
-    address owner;
-    uint256 init0;
-    uint256 init1;
-    address manager;
-    address[] routers;
-}
-
-interface IArrakisFactoryL {
-    function initialize(address) external;
-    function deployVault(ArrakisInitializePayloadL calldata, bool) external returns (address);
-    function vaults(uint256, uint256) external view returns (address[] memory);
-}
-
-interface IArrakisL {
-    function mint(uint256, address) external returns (uint256, uint256);
-    function rebalance(ArrakisRebalanceL calldata) external;
-}
-
 interface ISafeL {
     function setup(address[] calldata, uint256, address, bytes calldata, address, address, uint256, address) external;
     function execTransaction(
@@ -106,8 +53,8 @@ interface ISafeFactoryL {
 }
 
 /// @notice Adds the release 3/4 demo integrations to a local deployment (run after DeployLocal):
-/// Morpho Blue market against vault shares (CollateralOracle), Gamma Hypervisor and Arrakis V2 vaults holding
-/// depositor liquidity to migrate, a curator Safe with Zodiac Roles v2.1 and the MandateRolesCondition, share-class
+/// Morpho Blue market against vault shares (CollateralOracle), a Gamma Hypervisor holding depositor liquidity to
+/// migrate, a curator Safe with Zodiac Roles v2.1 and the MandateRolesCondition, share-class
 /// modules (tranches, verified senior, hedged) on the demo vault, and a second passport deployment with a seeded
 /// epoch history standing in for Qorvex on another chain (the source of the Brevis track-record import).
 ///
@@ -149,7 +96,7 @@ contract DeployLocalExtras is LocalIntegrations {
     function run() external {
         _load();
         (address morpho, address oracle) = _lending();
-        (address hyp, address arrakisFactory) = _liquidityManagers();
+        address hyp = _liquidityManagers();
         (address safe, address roles, address condition) = _zodiac();
         (address tranches, address hedge) = _classes();
         address legacy = _legacyPassport();
@@ -157,7 +104,6 @@ contract DeployLocalExtras is LocalIntegrations {
         vm.writeJson(vm.toString(morpho), PATH, ".morphoBlue");
         vm.writeJson(vm.toString(oracle), PATH, ".collateralOracle");
         vm.writeJson(vm.toString(hyp), PATH, ".gammaHypervisor");
-        vm.writeJson(vm.toString(arrakisFactory), PATH, ".arrakisFactory");
         vm.writeJson(vm.toString(safe), PATH, ".curatorSafe");
         vm.writeJson(vm.toString(roles), PATH, ".zodiacRoles");
         vm.writeJson(vm.toString(condition), PATH, ".mandateRolesCondition");
@@ -199,10 +145,8 @@ contract DeployLocalExtras is LocalIntegrations {
         vm.stopBroadcast();
     }
 
-    /// Gamma Hypervisor on the v3 pool holding Alice's liquidity, and an Arrakis V2 factory + vault (migration
-    /// sources). The Arrakis vault address depends on block.number (its CREATE2 salt), so its setup runs in a
-    /// second invocation that reads the real address from the factory: `--sig "arrakisSetup()"`.
-    function _liquidityManagers() internal returns (address hyp, address af) {
+    /// Gamma Hypervisor on the v3 pool holding Alice's liquidity (migration source).
+    function _liquidityManagers() internal returns (address hyp) {
         address v3f = _a("v3Factory");
         (, int24 tick,,,,,) = IV3SlotL(_a("v3Pool")).slot0();
         int24 c = tick / 10 * 10;
@@ -212,17 +156,6 @@ contract DeployLocalExtras is LocalIntegrations {
         address hf = deployCode("test/fixtures/gamma/HypervisorFactory.json", abi.encode(v3f));
         hyp = IHypervisorFactoryL(hf).createHypervisor(t0, t1, 500, "Gamma WETH-USDC", "gWETH-USDC");
         IHypervisorL(hyp).setWhitelist(alice);
-        _placeLibrary("test/fixtures/arrakis/Pool.json", address(0xa22c1));
-        _placeLibrary("test/fixtures/arrakis/Position.json", address(0xa22c2));
-        _placeLibrary("test/fixtures/arrakis/Underlying.json", address(0xa22c3));
-        address impl = deployCode("test/fixtures/arrakis/ArrakisV2.json", abi.encode(v3f));
-        address beacon = deployCode("test/fixtures/arrakis/ArrakisV2Beacon.json", abi.encode(impl, deployer));
-        af = deployCode("test/fixtures/arrakis/ArrakisV2Factory.json", abi.encode(beacon));
-        IArrakisFactoryL(af).initialize(deployer);
-        uint24[] memory tiers = new uint24[](1);
-        tiers[0] = 500;
-        (uint256 i0, uint256 i1) = _amts(1 ether, 3_000e6);
-        IArrakisFactoryL(af).deployVault(ArrakisInitializePayloadL(tiers, t0, t1, deployer, i0, i1, deployer, new address[](0)), true);
         router.setLpVault(hyp, MigrationRouter.LpVaultKind.GAMMA);
         vm.stopBroadcast();
 
@@ -237,34 +170,6 @@ contract DeployLocalExtras is LocalIntegrations {
         vm.startBroadcast(deployerPk);
         IHypervisorL(hyp).rebalance(c - 600, c + 600, c - 1200, c - 10, deployer, [uint256(0), 0, 0, 0], [uint256(0), 0, 0, 0]);
         vm.stopBroadcast();
-    }
-
-    /// Second invocation: allowlist the Arrakis vault in the migration router, Alice deposits, the manager deploys it.
-    function arrakisSetup() external {
-        _load();
-        address arrakis = IArrakisFactoryL(_a("arrakisFactory")).vaults(0, 1)[0];
-        (, int24 tick,,,,,) = IV3SlotL(_a("v3Pool")).slot0();
-        int24 c = tick / 10 * 10;
-        vm.startBroadcast(deployerPk);
-        MigrationRouter(_a("migrationRouter")).setLpVault(arrakis, MigrationRouter.LpVaultKind.ARRAKIS_V2);
-        vm.stopBroadcast();
-        vm.startBroadcast(alicePk);
-        IERC20(t0).approve(arrakis, type(uint256).max);
-        IERC20(t1).approve(arrakis, type(uint256).max);
-        (uint256 p0, uint256 p1) = IArrakisL(arrakis).mint(3 ether, alice);
-        vm.stopBroadcast();
-        vm.startBroadcast(deployerPk);
-        (uint160 sp,,,,,,) = IV3SlotL(_a("v3Pool")).slot0();
-        uint128 liq = LiquidityAmounts.getLiquidityForAmounts(
-            sp, TickMath.getSqrtPriceAtTick(c - 600), TickMath.getSqrtPriceAtTick(c + 600), p0 * 99 / 100, p1 * 99 / 100
-        );
-        ArrakisPositionLiquidityL[] memory mints = new ArrakisPositionLiquidityL[](1);
-        mints[0] = ArrakisPositionLiquidityL(liq, ArrakisRangeL(c - 600, c + 600, 500));
-        IArrakisL(arrakis).rebalance(
-            ArrakisRebalanceL(new ArrakisPositionLiquidityL[](0), mints, ArrakisSwapPayloadL("", address(0), 0, 0, false), 0, 0, 0, 0)
-        );
-        vm.stopBroadcast();
-        vm.writeJson(vm.toString(arrakis), PATH, ".arrakisVault");
     }
 
     /// Curator Safe 1.3.0 with Zodiac Roles v2.1.1 enabled; the policy itself is compiled from the mandate and applied

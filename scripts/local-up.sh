@@ -20,10 +20,8 @@ echo "deploying contracts…"
 (cd "$ROOT/contracts" && forge script script/DeployLocal.s.sol --rpc-url "$RPC_URL" --broadcast --skip-simulation --private-key "$DEPLOYER_KEY" > "$STATE/deploy.log" 2>&1) \
   || { tail -30 "$STATE/deploy.log"; exit 1; }
 grep -E "demo vault" "$STATE/deploy.log" || true
-echo "deploying release 3/4 integrations (Morpho Blue, Gamma, Arrakis, Zodiac, share classes, legacy passport)…"
+echo "deploying release 3/4 integrations (Morpho Blue, Gamma, Zodiac, share classes, legacy passport)…"
 (cd "$ROOT/contracts" && forge script script/DeployLocalExtras.s.sol --rpc-url "$RPC_URL" --broadcast --skip-simulation > "$STATE/deploy-extras.log" 2>&1) \
-  || { tail -30 "$STATE/deploy-extras.log"; exit 1; }
-(cd "$ROOT/contracts" && forge script script/DeployLocalExtras.s.sol --sig "arrakisSetup()" --rpc-url "$RPC_URL" --broadcast >> "$STATE/deploy-extras.log" 2>&1) \
   || { tail -30 "$STATE/deploy-extras.log"; exit 1; }
 
 if command -v go >/dev/null 2>&1; then

@@ -30,7 +30,6 @@ export { ExclusiveDutchOrderReactorAbi } from './ExclusiveDutchOrderReactor.js';
 export { MorphoBlueAbi } from './MorphoBlue.js';
 export { AttestationIndexerAbi } from './AttestationIndexer.js';
 export { GammaHypervisorAbi } from './GammaHypervisor.js';
-export { ArrakisV2Abi } from './ArrakisV2.js';
 export { PanopticPoolAbi } from './PanopticPool.js';
 export { CollateralTrackerAbi } from './CollateralTracker.js';
 export { GnosisSafeAbi } from './GnosisSafe.js';

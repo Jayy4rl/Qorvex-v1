@@ -31,8 +31,8 @@ chains, sponsor bounty rules, form fields), which should be checked against the 
 - [x] Uniswap v4 hook with mandate enforcement, exit parity, spaced TWAP, donation rejection
 - [x] Release 1–4 modules (vault, registry, intents, price guard, passports, sentinel, Reactive, Morpho, migration,
       UniswapX filler, tips, voting, share classes, Brevis apps, Zodiac condition, collateral oracle)
-- [x] `forge test`: 153 tests, 23 suites passing (third-party integrations exercised against their real code)
-- [x] SDK tests (21), Brevis circuit tests, 34/34 end-to-end checks on the live local stack
+- [x] `forge test`: 151 tests, 22 suites passing (third-party integrations exercised against their real code)
+- [x] SDK tests (21), Brevis circuit tests, 33/33 end-to-end checks on the live local stack
 - [ ] Fork tests against **live Base Sepolia** contracts (PoolManager, Morpho Blue, Coinbase indexer) like the cohort's
       fork-test convention — the deployment itself has been rehearsed on a Base Sepolia fork
 - [ ] Gas report table for the README (checkpoint ≈ 1M gas is the outlier; consider optimising)

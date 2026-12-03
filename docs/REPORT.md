@@ -21,7 +21,7 @@ to what is built, how it was verified, the decisions taken where the PRD left de
 | **2 · Distribution** | PassportAttester on EAS (chained attestations, tiers, backfill) | ✅ |
 | | MorphoAdapter (Morpho Vault V2 `IAdapter`, tier gate, haircut valuation) | ✅ tested against real VaultV2 |
 | | MigrationRouter (Uniswap v3, Uniswap v4, Aerodrome Slipstream ABI) | ✅ v3 + v4 tested with real contracts |
-| | Liquidity-manager migration: Gamma Hypervisor and Arrakis V2 shares (`migrateLpVault`) | ✅ tested against the real Gamma and Arrakis V2 contracts (pinned sources) |
+| | Liquidity-manager migration: Gamma Hypervisor shares (`migrateLpVault`), beyond the PRD's v3/Aerodrome scope | ✅ tested against the real Gamma contracts (pinned source) |
 | | Qorvex UniswapX filler (`QorvexFiller`: netting against rebalances, routing through the Qorvex pool) | ✅ tested against UniswapX's `ExclusiveDutchOrderReactor` + Permit2; filler service + order book |
 | | Hooks Routing Rebate enrolment | ⛔ off-chain program enrolment (§5); the hook is routable as is |
 | | Submitter tip (curator-signed `TipAuthorization`, tip escrow) | ✅ |
@@ -38,12 +38,12 @@ to what is built, how it was verified, the decisions taken where the PRD left de
 
 ## 2. Verification
 
-**Contracts — `forge test`: 153 tests, 23 suites, all passing.** Integrations are exercised with the real code,
+**Contracts — `forge test`: 151 tests, 22 suites, all passing.** Integrations are exercised with the real code,
 not mocks: Uniswap v4 PoolManager/PositionManager, Permit2, EAS + SchemaRegistry, Chainlink llo-feeds v0.3.0
 `Verifier` + `VerifierProxy` (reports signed in the exact on-chain format by a local f=1 oracle set), Morpho
 Vault V2 + factory, Uniswap v3 factory + NonfungiblePositionManager + SwapRouter02 (published npm artifacts), the
 Reactive library (ReactVM mode), and for releases 3/4 UniswapX's ExclusiveDutchOrderReactor, Morpho Blue, Coinbase's
-AttestationIndexer, Panoptic v1, Gamma's Hypervisor, Arrakis V2, Brevis' app framework, and Zodiac Roles v2.1.1 on
+AttestationIndexer, Panoptic v1, Gamma's Hypervisor, Brevis' app framework, and Zodiac Roles v2.1.1 on
 Safe 1.3.0. The invariant suite runs random deposits, exits, trades, rebalances, time and checkpoints
 and asserts PRD §6 invariants: solvency (idle + reserved always backed), high-water mark never decreases, only the
 vault's position holds liquidity in its pool, escrowed shares == bond + pending exits.
@@ -68,13 +68,13 @@ fixture applied on-chain, Roles call decoding, allowances, coverage of every man
 off-chain mirrors (outputs byte-identical, keccak commitments included) and reject inflated outputs, another
 curator's or pool's data, cherry-picked epochs and strategies outside the mandate.
 
-**Live stack — `services/test/e2e.ts`: 34/34 checks** against anvil + DeployLocal + DeployLocalExtras + services:
+**Live stack — `services/test/e2e.ts`: 33/33 checks** against anvil + DeployLocal + DeployLocalExtras + services:
 curator bot pre-flights, signs and relays an intent; keeper submits; Permit2 deposit; trading fees raise E above 1;
 epoch checkpoint writes an EAS attestation issued by PassportAttester; indexer, portfolio and passport APIs agree;
 instant withdrawal; v3 position migrated in one tx; Morpho Vault V2 allocate/deallocate; senior and junior tranche
 deposits; the verified senior class refuses an unverified wallet, then accepts it after a Coinbase "Verified
 Account" attestation is indexed; hedged-class deposit and redemption; USDC borrowed on Morpho Blue against vault
-shares; Gamma and Arrakis V2 shares migrated; a swapper's UniswapX order filled by the Qorvex filler; the compiled
+shares; Gamma shares migrated; a swapper's UniswapX order filled by the Qorvex filler; the compiled
 Zodiac policy applied through the curator Safe (in-mandate call allowed, outsider approval denied); Brevis track
 record imported (12 epochs credited) and a private backtest verified on-chain; depositors block a risk-increasing
 change by vote; a curator-signed tip paid to the submitter; mandate change vetoed; sentinel derisk; full exit;
@@ -151,7 +151,7 @@ Each choice is the narrowest reading consistent with the PRD; none changes its s
 21. **Zodiac.** Rules Roles can express natively (pair, fee tiers, recipients, approvals, call budgets) use Roles
     operators/allowances; relative rules (range width and centring vs the pool's TWAP, liquidity moved, swap size vs
     depth, slippage vs TWAP) use the `MandateRolesCondition` custom condition. Vault-only rules are reported as such.
-22. **Third-party sources with incompatible compilers** (Panoptic, Gamma, Arrakis, Roles/Safe) are compiled with their
+22. **Third-party sources with incompatible compilers** (Panoptic, Gamma, Roles/Safe) are compiled with their
     own settings into committed fixtures (`scripts/build-external-fixtures.sh`) and deployed by bytecode.
 
 ## 4. Threat model coverage (PRD §11)
@@ -194,8 +194,8 @@ Each choice is the narrowest reading consistent with the PRD; none changes its s
   hashes come from compiling the circuits (`sdk.Compile`) and BrevisRequest verifies the proof on-chain.
 - **Coinbase Verifications** locally uses a dev account as the attester against Coinbase's real `AttestationIndexer`
   and the EAS code placed at the OP-stack predeploy; on Base the attestation comes from Coinbase.
-- **Arrakis Modular** (the PRD's "Arrakis Uniswap V4 module") needs an Arrakis partnership, as the PRD says; migration
-  *from* Arrakis V2 vaults (deprecated but still holding liquidity) is supported.
+- **Arrakis Modular** (the PRD's "Arrakis Uniswap V4 module") needs an Arrakis partnership, as the PRD says. Arrakis V2
+  migration was built and then dropped: V2 is deprecated and outside the PRD's migration scope.
 - **Aerodrome Slipstream**: supported through the shared NonfungiblePositionManager ABI but only tested with
   Uniswap v3's manager; staked positions must be withdrawn from the gauge by the owner first (pays out AERO).
 - **Native-ETH v4 positions** are rejected by the migration router (ERC-20 pairs only).

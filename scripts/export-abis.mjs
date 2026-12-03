@@ -55,7 +55,6 @@ const abis = {
   MorphoBlue: read('Morpho.sol', 'Morpho'),
   AttestationIndexer: read('AttestationIndexer.sol', 'AttestationIndexer'),
   GammaHypervisor: fixture('gamma/Hypervisor.json'),
-  ArrakisV2: fixture('arrakis/ArrakisV2.json'),
   PanopticPool: fixture('panoptic/PanopticPool.json'),
   CollateralTracker: fixture('panoptic/CollateralTracker.json'),
   GnosisSafe: fixture('zodiac/GnosisSafe.json'),

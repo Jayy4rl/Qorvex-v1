@@ -42,13 +42,6 @@ interface IGammaHypervisor {
         returns (uint256 amount0, uint256 amount1);
 }
 
-/// @notice Arrakis V2 vault (github.com/ArrakisFinance/v2-core).
-interface IArrakisV2 {
-    function token0() external view returns (address);
-    function token1() external view returns (address);
-    function burn(uint256 burnAmount, address receiver) external returns (uint256 amount0, uint256 amount1);
-}
-
 interface IMigrationVault {
     function poolKey() external view returns (PoolKey memory);
     function zapDeposit(uint256 amount0, uint256 amount1, uint256 minShares, address receiver) external returns (uint256);
@@ -78,8 +71,7 @@ contract MigrationRouter is Ownable2Step {
 
     enum LpVaultKind {
         NONE,
-        GAMMA,
-        ARRAKIS_V2
+        GAMMA
     }
 
     /// @notice Liquidity-manager vaults whose shares can be migrated (allowlisted per vault address).
@@ -118,7 +110,7 @@ contract MigrationRouter is Ownable2Step {
         emit LpVaultAllowed(lpVault, kind);
     }
 
-    /// @notice Migrate shares of an existing liquidity manager (Gamma Hypervisor or Arrakis V2) into a Qorvex
+    /// @notice Migrate shares of an existing liquidity manager (Gamma Hypervisor) into a Qorvex
     /// vault in one transaction: the manager position is redeemed and everything deposited for the owner.
     function migrateLpVault(address lpVault, uint256 lpShares, address vault, uint256 minShares, uint256[4] calldata gammaMins)
         external
@@ -127,15 +119,13 @@ contract MigrationRouter is Ownable2Step {
         LpVaultKind kind = lpVaultKind[lpVault];
         if (kind == LpVaultKind.NONE) revert ManagerNotAllowed();
         (IERC20 t0, IERC20 t1) = _vaultTokens(vault);
-        if (IArrakisV2(lpVault).token0() != address(t0) || IArrakisV2(lpVault).token1() != address(t1)) revert PairMismatch();
+        if (IGammaHypervisor(lpVault).token0() != address(t0) || IGammaHypervisor(lpVault).token1() != address(t1)) {
+            revert PairMismatch();
+        }
         IERC20(lpVault).safeTransferFrom(msg.sender, address(this), lpShares);
         uint256 b0 = t0.balanceOf(address(this));
         uint256 b1 = t1.balanceOf(address(this));
-        if (kind == LpVaultKind.GAMMA) {
-            IGammaHypervisor(lpVault).withdraw(lpShares, address(this), address(this), gammaMins);
-        } else {
-            IArrakisV2(lpVault).burn(lpShares, address(this));
-        }
+        IGammaHypervisor(lpVault).withdraw(lpShares, address(this), address(this), gammaMins);
         uint256 a0 = t0.balanceOf(address(this)) - b0;
         uint256 a1 = t1.balanceOf(address(this)) - b1;
         shares = _deposit(vault, t0, t1, a0, a1, minShares);

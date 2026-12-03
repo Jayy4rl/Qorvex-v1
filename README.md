@@ -20,12 +20,12 @@ Prices are gated by a three-way consensus of spot, a spaced in-hook TWAP and a *
 on-chain, and **Reactive Network** keeps checkpoints, exits and due intents moving with no trusted keeper.
 
 On top of the core vault, Qorvex distributes through **Morpho Vault V2**, migrates positions from Uniswap v3/v4,
-Aerodrome, Gamma and Arrakis, nets rebalances against **UniswapX** order flow, offers senior/junior, **Coinbase-verified**
+Aerodrome and Gamma, nets rebalances against **UniswapX** order flow, offers senior/junior, **Coinbase-verified**
 and **Panoptic**-hedged share classes, imports curator history and private backtests with **Brevis**, compiles the
 mandate into a **Zodiac Roles** policy for a curator's Safe, and lets vault shares serve as **Morpho Blue** collateral.
 
 **Built for:** Uniswap Hook Incubator Cohort 11 (UHI11) Hookathon
-**Integrations:** Uniswap v4 · Chainlink Data Streams · Reactive Network · EAS · Morpho (Vault V2 + Blue) · UniswapX · Coinbase Verifications · Panoptic · Brevis · Zodiac Roles + Safe · Gamma · Arrakis · Base
+**Integrations:** Uniswap v4 · Chainlink Data Streams · Reactive Network · EAS · Morpho (Vault V2 + Blue) · UniswapX · Coinbase Verifications · Panoptic · Brevis · Zodiac Roles + Safe · Gamma · Base
 
 ---
 
@@ -46,7 +46,7 @@ Reactive Network RSC ──► checkpoint · processQueue · due intents · pric
 1. **Publish** — a curator launches a vault through `VaultFactory` with a mandate (range bounds, rebalance frequency and
    size, slippage, cost cap, capacity, drawdown, fee, bond, timelock). The pool is initialised at the verified oracle price.
 2. **Deposit** — depositors add both tokens pro-rata at the guarded reference price (or zap one token, use Permit2, or
-   migrate an existing v3/v4/Aerodrome/Gamma/Arrakis position in one transaction). The HODL basket is recorded.
+   migrate an existing v3/v4/Aerodrome/Gamma position in one transaction). The HODL basket is recorded.
 3. **Intend** — the curator's cold key (EOA, Safe or HSM) signs a `RebalanceIntent`; it is posted to the public relay and
    the on-chain `IntentBoard`.
 4. **Execute** — any submitter (keeper, Reactive, the UniswapX filler, anyone) calls `executeIntent`; the vault checks
@@ -104,7 +104,7 @@ Official Base Sepolia contracts Qorvex uses (from the protocols' docs repositori
 | `contracts/src/QorvexHook.sol` | Implements `IHooks` with 6 permission flags (`beforeInitialize`, `afterInitialize`, `beforeAddLiquidity`, `beforeRemoveLiquidity`, `beforeSwap`, `beforeDonate`), no return deltas. Only the factory initialises pools, only registered vaults add/remove liquidity, curator-tagged removals revert while depositor exits are pending (exit parity), `beforeSwap` writes a 60 s-spaced TWAP, donations revert. |
 | `contracts/src/vault/QorvexVault.sol` | Implements `IUnlockCallback`: one `poolManager.unlock()` removes liquidity, swaps to the target ratio on the governance-allowed venue pool and re-adds; uses `StateLibrary`, `TickMath`, `TransientStateLibrary`. |
 | `contracts/script/lib/QorvexDeployment.sol` | Mines the hook address for its permission flags (`HookMiner` + CREATE2 deployer). |
-| `contracts/src/migration/MigrationRouter.sol` | Migrates v4 `PositionManager` positions (`BURN_POSITION` + `TAKE_PAIR`), v3/Aerodrome NFTs and Gamma/Arrakis shares into a vault in one transaction. |
+| `contracts/src/migration/MigrationRouter.sol` | Migrates v4 `PositionManager` positions (`BURN_POSITION` + `TAKE_PAIR`), v3/Aerodrome NFTs and Gamma Hypervisor shares into a vault in one transaction. |
 
 **Verify:** `forge test --match-contract HookAndGuardTest -vvv` (factory-only pools, vault-only liquidity, donation rejection, TWAP), `forge test --match-test test_exitParity -vvv` (exit parity, incl. the hook rejecting curator removals while depositors wait) and `forge test --match-contract VaultIntentTest -vvv` (signed-intent rebalance in one unlock).
 
@@ -264,10 +264,10 @@ VITE_RPC_URL=https://sepolia.base.org npm run dev:app
 ### Testing
 
 ```bash
-cd contracts && forge test            # 153 tests, 23 suites
+cd contracts && forge test            # 151 tests, 22 suites
 npm test -w @qorvex/sdk               # 21 tests
 cd circuits && go test ./...          # Brevis circuits
-cd services && npx tsx test/e2e.ts    # 34 end-to-end checks (needs ./scripts/local-up.sh running)
+cd services && npx tsx test/e2e.ts    # 33 end-to-end checks (needs ./scripts/local-up.sh running)
 ```
 
 A full `forge build` compiles under via-IR and needs ~14 GB for one compiler process; on smaller machines build test
@@ -296,7 +296,7 @@ Qorvex-v1/
 │   │   ├── netting/                  UniswapX filler
 │   │   ├── brevis/                   track-record importer, ZK backtest verifier
 │   │   ├── zodiac/                   MandateRolesCondition
-│   │   └── migration/                v3 / v4 / Aerodrome / Gamma / Arrakis migration
+│   │   └── migration/                v3 / v4 / Aerodrome / Gamma migration
 │   ├── script/                       DeployLocal(+Extras), DeployTestnet(+Extras), DeployBase, DeployReactive
 │   └── test/                         unit, integration, invariant suites; fixtures for pinned third-party code
 ├── packages/sdk/                     ABIs, intents, pre-flight, math mirror, backtester, UniswapX, Zodiac compiler

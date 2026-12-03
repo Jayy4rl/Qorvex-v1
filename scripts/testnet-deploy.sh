@@ -17,12 +17,10 @@ echo "deployer $DEPLOYER_ADDRESS balance $(cast from-wei "$BAL") ETH"
 [ "$BAL" != "0" ] || { echo "fund the deployer first"; exit 1; }
 LOG="$ROOT/.testnet/deploy.log"
 cd "$ROOT/contracts"
-echo "1/3 core protocol + integrations…"
+echo "1/2 core protocol + integrations…"
 forge script script/DeployTestnet.s.sol --rpc-url "$RPC_URL" --broadcast --slow > "$LOG" 2>&1 || { tail -40 "$LOG"; exit 1; }
 grep -E "demo vault|written to" "$LOG" || true
-echo "2/3 Morpho Blue market, Morpho Vault V2, Gamma, Arrakis, curator Safe + Zodiac Roles, share classes, legacy passport…"
+echo "2/2 Morpho Blue market, Morpho Vault V2, Gamma, curator Safe + Zodiac Roles, share classes, legacy passport…"
 forge script script/DeployTestnetExtras.s.sol --rpc-url "$RPC_URL" --broadcast --slow >> "$LOG" 2>&1 || { tail -40 "$LOG"; exit 1; }
-echo "3/3 Arrakis vault setup…"
-forge script script/DeployTestnetExtras.s.sol --sig "arrakisSetup()" --rpc-url "$RPC_URL" --broadcast --slow >> "$LOG" 2>&1 || { tail -40 "$LOG"; exit 1; }
 if command -v go >/dev/null 2>&1; then (cd "$ROOT/circuits" && go build -o bin/bridge ./cmd/bridge); fi
 echo "done: contracts/deployments/base-sepolia.json (log: .testnet/deploy.log)"
