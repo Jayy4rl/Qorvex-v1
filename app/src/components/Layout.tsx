@@ -1,10 +1,11 @@
 import { useState, type ReactNode } from 'react';
-import { NavLink } from 'react-router-dom';
+import { Link, NavLink, useLocation } from 'react-router-dom';
 import { useAccount, useConnect, useDisconnect, useBlock } from 'wagmi';
 import { useDeployment, useHealth } from '../lib/hooks';
 import { short, dateTime, setChainNow } from '../lib/format';
 import { api } from '../lib/api';
 import { useToast } from './ui';
+import { Brand } from './Brand';
 import { useQueryClient } from '@tanstack/react-query';
 
 function Wallet() {
@@ -15,7 +16,7 @@ function Wallet() {
   if (isConnected)
     return (
       <div className="row">
-        <span className="badge ok">● {connector?.name}</span>
+        <span className="badge ok"><span className="dot ok" /> {connector?.name}</span>
         <span className="mono">{short(address)}</span>
         <button className="btn sm" onClick={() => disconnect()}>Disconnect</button>
       </div>
@@ -24,9 +25,9 @@ function Wallet() {
     <div style={{ position: 'relative' }}>
       <button className="btn primary" onClick={() => setOpen(!open)}>Connect wallet</button>
       {open && (
-        <div className="card" style={{ position: 'absolute', right: 0, top: 44, zIndex: 10, width: 300, display: 'grid', gap: 6 }}>
+        <div className="card" style={{ position: 'absolute', right: 0, top: 48, zIndex: 30, width: 300, display: 'grid', gap: 6, padding: 10, background: 'var(--surface-2)' }}>
           {connectors.map((c) => (
-            <button key={c.uid} className="btn" style={{ textAlign: 'left' }} onClick={() => (connect({ connector: c }), setOpen(false))}>
+            <button key={c.uid} className="btn" style={{ justifyContent: 'flex-start' }} onClick={() => (connect({ connector: c }), setOpen(false))}>
               {c.name}
               {c.id.startsWith('dev-') && <span className="muted mono"> {short(c.id.slice(4))}</span>}
             </button>
@@ -70,19 +71,22 @@ function DevTools() {
   );
 }
 
+function networkName(chainId: number) {
+  return chainId === 84532 ? 'Base Sepolia' : chainId === 8453 ? 'Base' : chainId === 31337 ? 'Local chain' : `Chain ${chainId}`;
+}
+
 export function Layout({ children }: { children: ReactNode }) {
   const d = useDeployment();
   const { data: head } = useBlock({ watch: true });
   if (head) setChainNow(Number(head.timestamp));
+  const { pathname } = useLocation();
   return (
     <div className="shell">
       <aside className="side">
-        <div className="brand">
-          <div className="logo">◔</div> Qorvex
-        </div>
+        <Brand />
         <nav className="nav">
           <div className="nav-h">Depositors</div>
-          <NavLink to="/" end>Explore vaults</NavLink>
+          <NavLink to="/explore">Explore vaults</NavLink>
           <NavLink to="/portfolio">Portfolio</NavLink>
           <NavLink to="/migrate">Migrate a position</NavLink>
           <NavLink to="/swap">Swap (UniswapX)</NavLink>
@@ -94,16 +98,23 @@ export function Layout({ children }: { children: ReactNode }) {
           <NavLink to="/sentinel">Sentinel</NavLink>
           <NavLink to="/allocator">Allocators</NavLink>
           <NavLink to="/governance">Governance</NavLink>
+          <div className="nav-h">Help</div>
+          <NavLink to="/docs">Documentation</NavLink>
         </nav>
         <DevTools />
-        <div className="muted" style={{ fontSize: 11, padding: '12px 8px 0' }}>chain {d.chainId} · hook {short(d.hook)}</div>
+        <div className="side-foot">chain {d.chainId} · hook {short(d.hook)}</div>
       </aside>
       <main className="main">
         <div className="topbar">
-          <div />
+          <div className="row" style={{ gap: 14 }}>
+            <span className="netpill">{networkName(d.chainId)}</span>
+            <Link to="/" className="home-link">← Qorvex home</Link>
+          </div>
           <Wallet />
         </div>
-        {children}
+        <div key={pathname} className="page-in">
+          {children}
+        </div>
       </main>
     </div>
   );

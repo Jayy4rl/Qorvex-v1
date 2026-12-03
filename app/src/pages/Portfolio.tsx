@@ -59,7 +59,7 @@ export function Portfolio() {
             {!positions.length && (
               <tr>
                 <td colSpan={7} className="empty">
-                  No positions yet. <Link to="/">Explore vaults</Link>.
+                  No positions yet. <Link to="/explore">Explore vaults</Link>.
                 </td>
               </tr>
             )}
