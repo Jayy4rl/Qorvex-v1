@@ -13,9 +13,13 @@ contracts/out/
 contracts/cache/
 contracts/broadcast/
 contracts/deployments/*.json
+!contracts/deployments/base-sepolia.json
 
 # local Brevis bridge build
 circuits/bin/
 
 # Base Sepolia operator keys and state (never commit)
 .testnet/
+
+# Not part of the product (kept locally)
+/docs/

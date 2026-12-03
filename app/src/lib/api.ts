@@ -8,6 +8,8 @@ const BIG = new Set([
   'totalSupply', 'idle0', 'idle1', 'reserved0', 'reserved1', 'liquidity', 'basket0', 'basket1', 'highWaterMark', 'peakAlpha', 'epoch', 'epochStart',
   'lastRebalanceAt', 'lastCuratorEpoch', 'frozenUntil', 'bondShares', 'capacityCap', 'pendingSeniorShares', 'pendingJuniorShares', 'sqrtPriceX96',
   'refSqrtPriceX96', 'vaultValue', 'basketValue', 'alphaIndex', 'tvl', 'cap', 'maxTvl', 'shares', 'positionValue', 'hodlValue', 'deposited0', 'deposited1',
+  // share classes (/vaults/:addr/classes)
+  'supply', 'pool', 'poolShares', 'size', 'marginAssets', 'classValue', 'exposure0', 'netDelta0',
 ]);
 const revive = (_k: string, v: unknown) => (typeof v === 'string' && BIG.has(_k) && /^-?\d+$/.test(v) ? BigInt(v) : v);
 

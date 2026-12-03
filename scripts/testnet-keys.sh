@@ -16,7 +16,7 @@ chmod 700 "$ROOT/.testnet"
 if [ -f "$OUT" ]; then
   echo "$OUT already exists; not overwriting. Delete it to generate new accounts."
 else
-  new() { cast wallet new --json | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const w=JSON.parse(s)[0];console.log(w.private_key+' '+w.address)})"; }
+  new() { cast wallet new --json | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const j=JSON.parse(s);const w=(Array.isArray(j)?j:j.data)[0];console.log(w.private_key+' '+w.address)})"; }
   {
     echo "# Qorvex Base Sepolia operator keys — generated $(date -u +%FT%TZ). Testnet only. Keep private."
     for role in DEPLOYER CURATOR CURATOR_SIGNING KEEPER MARKET BREVIS_BRIDGE ORACLE_1 ORACLE_2 ORACLE_3 ORACLE_4; do

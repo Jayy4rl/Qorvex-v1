@@ -16,4 +16,6 @@ export BREVIS_BRIDGE_KEY
 export ORACLE_SIGNER_KEYS
 export DEMO="${DEMO:-1}"
 export POLL_MS="${POLL_MS:-4000}"
+# public sepolia.base.org caps eth_getLogs at 200 blocks; raise with a private RPC
+export LOG_BATCH="${LOG_BATCH:-200}"
 cd "$ROOT/services" && exec npx tsx src/index.ts
