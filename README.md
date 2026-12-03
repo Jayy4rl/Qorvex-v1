@@ -3,7 +3,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT) [![Base](https://img.shields.io/badge/Chain-Base-0052FF)](https://base.org) [![Uniswap v4](https://img.shields.io/badge/Uniswap-v4%20Hook-FF007A)](https://docs.uniswap.org/contracts/v4/overview) [![Chainlink](https://img.shields.io/badge/Oracle-Chainlink%20Data%20Streams-375BD2)](https://docs.chain.link/data-streams) [![Reactive Network](https://img.shields.io/badge/Automation-Reactive%20Network-purple)](https://reactive.network) [![Solidity](https://img.shields.io/badge/Solidity-0.8.26-grey)](https://soliditylang.org)
 
-[Live Demo](#demo) · [Demo Video](#demo) · [Docs](#how-it-works) · [Implementation report](docs/REPORT.md)
+[Live Demo](#demo) · [Demo Video](#demo) · [Docs](#how-it-works)
 
 ---
 
@@ -67,17 +67,23 @@ Reactive Network RSC ──► checkpoint · processQueue · due intents · pric
 Deployed with `scripts/testnet-deploy.sh` (`contracts/script/DeployTestnet.s.sol` + `DeployTestnetExtras.s.sol`); the
 full address list is written to `contracts/deployments/base-sepolia.json`.
 
-| Contract | Address | Explorer |
-|---|---|---|
-| QorvexHook | _pending deployment_ | — |
-| VaultFactory | _pending deployment_ | — |
-| QorvexRegistry | _pending deployment_ | — |
-| PriceGuard | _pending deployment_ | — |
-| PassportAttester | _pending deployment_ | — |
-| Demo vault (tWETH/tUSDC) | _pending deployment_ | — |
-| QorvexFiller | _pending deployment_ | — |
-| MorphoAdapter / CollateralOracle | _pending deployment_ | — |
-| Test WETH / Test USDC | _pending deployment_ | — |
+| Contract | Address |
+|---|---|
+| QorvexHook | [`0x219D4ddB54b91Ce06617e981CFF5BC7a9A1E7Aa0`](https://sepolia.basescan.org/address/0x219D4ddB54b91Ce06617e981CFF5BC7a9A1E7Aa0) |
+| VaultFactory | [`0xdE73fe578e9f84A0f4214B02bca111FCEA98e8a5`](https://sepolia.basescan.org/address/0xdE73fe578e9f84A0f4214B02bca111FCEA98e8a5) |
+| QorvexRegistry | [`0x184904a8F1557CdbC12CaaaF4Ba053Fe52D15823`](https://sepolia.basescan.org/address/0x184904a8F1557CdbC12CaaaF4Ba053Fe52D15823) |
+| PriceGuard | [`0x0f90b681f35fe9F747c9Ad92B7E1f395aCcd3Fc3`](https://sepolia.basescan.org/address/0x0f90b681f35fe9F747c9Ad92B7E1f395aCcd3Fc3) |
+| PassportAttester | [`0xBFd419dFdFC9442cD977b7f2d03E68c42E6cF229`](https://sepolia.basescan.org/address/0xBFd419dFdFC9442cD977b7f2d03E68c42E6cF229) |
+| IntentVerifier | [`0xcF967b7e8E9c46d8DB92f7DB8F78fE53dcB0e865`](https://sepolia.basescan.org/address/0xcF967b7e8E9c46d8DB92f7DB8F78fE53dcB0e865) |
+| IntentBoard | [`0x77f688f27F88976FA856B09eaEaad5722C092fb3`](https://sepolia.basescan.org/address/0x77f688f27F88976FA856B09eaEaad5722C092fb3) |
+| SentinelModule | [`0xb5813fdd7BBfFeF05eAd6670609a3E3d8Fd74236`](https://sepolia.basescan.org/address/0xb5813fdd7BBfFeF05eAd6670609a3E3d8Fd74236) |
+| Demo vault (tWETH/tUSDC) | [`0x33896aB47AFd22B818220Dc0A2A2Bfd1Dce89C70`](https://sepolia.basescan.org/address/0x33896aB47AFd22B818220Dc0A2A2Bfd1Dce89C70) |
+| QorvexFiller (UniswapX) | [`0x4C1f58F12072048Ace2b2AcC243B6C864f97957e`](https://sepolia.basescan.org/address/0x4C1f58F12072048Ace2b2AcC243B6C864f97957e) |
+| MorphoAdapter / CollateralOracle | [`0xF20f23E5cf0Ae8d1AEFa48bc4B40352B899AD92c`](https://sepolia.basescan.org/address/0xF20f23E5cf0Ae8d1AEFa48bc4B40352B899AD92c) / [`0xA7Aea93F6c26aB21F12e5D4902C6CF4b2a62fBE9`](https://sepolia.basescan.org/address/0xA7Aea93F6c26aB21F12e5D4902C6CF4b2a62fBE9) |
+| Morpho Vault V2 | [`0x3e0eE4f34913985f314FBCCa46F85F3bB3DdE7D0`](https://sepolia.basescan.org/address/0x3e0eE4f34913985f314FBCCa46F85F3bB3DdE7D0) |
+| MigrationRouter | [`0xCE5CF224E63f4e303ACaECeeA64568AA5E2dA92D`](https://sepolia.basescan.org/address/0xCE5CF224E63f4e303ACaECeeA64568AA5E2dA92D) |
+| Curator Safe (Zodiac Roles) | [`0x201efdE967929faf7bccF95a6E48503049c9645d`](https://sepolia.basescan.org/address/0x201efdE967929faf7bccF95a6E48503049c9645d) |
+| Test WETH / Test USDC | [`0x949Ac775df848c8aC0E5f18706f4314566903841`](https://sepolia.basescan.org/address/0x949Ac775df848c8aC0E5f18706f4314566903841) / [`0xa7EAA1EBa141d963bB4D01f300167faEb2Dbe046`](https://sepolia.basescan.org/address/0xa7EAA1EBa141d963bB4D01f300167faEb2Dbe046) |
 
 Official Base Sepolia contracts Qorvex uses (from the protocols' docs repositories, checked on-chain):
 
@@ -303,8 +309,7 @@ Qorvex-v1/
 ├── services/                         indexer + API, relay, keeper, filler, monitoring, market simulator
 ├── circuits/                         Brevis circuits + local bridge
 ├── app/                              depositor, curator, sentinel, allocator, swap, lending, governance views
-├── scripts/                          local and testnet runners, ABI export, fixture builder
-└── docs/REPORT.md                    status by release, verification, decisions, limitations
+└── scripts/                          local and testnet runners, ABI export, fixture builder
 ```
 
 ---

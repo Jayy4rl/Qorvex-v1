@@ -33,7 +33,7 @@ async function main() {
   const keeperKey = cfg.keeperKey ?? (cfg.local ? ANVIL_KEYS.keeper : undefined);
   const keeperWallet = wallet(keeperKey);
   const relay = new IntentRelay(publicClient, db, d, keeperWallet);
-  const indexer = new Indexer(publicClient, db, d);
+  const indexer = new Indexer(publicClient, db, d, BigInt(process.env.LOG_BATCH ?? 2000));
   indexer.onEvent((e) => monitor.onEvent(e));
   indexer.onEvent((e) => {
     if (e.name === 'IntentExecuted') {
