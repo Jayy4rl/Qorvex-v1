@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
-import { useAccount, useConnect, useDisconnect, useBlock } from 'wagmi';
+import { useAccount, useConfig, useConnect, useDisconnect, useBlock, useSwitchChain } from 'wagmi';
 import { useDeployment, useHealth } from '../lib/hooks';
 import { short, dateTime, setChainNow } from '../lib/format';
 import { api } from '../lib/api';
@@ -9,14 +9,22 @@ import { Brand } from './Brand';
 import { useQueryClient } from '@tanstack/react-query';
 
 function Wallet() {
-  const { address, isConnected, connector } = useAccount();
+  const { address, isConnected, connector, chainId } = useAccount();
   const { connectors, connect } = useConnect();
   const { disconnect } = useDisconnect();
+  const target = useConfig().chains[0];
+  const { switchChain, isPending: switching } = useSwitchChain();
   const [open, setOpen] = useState(false);
   if (isConnected)
     return (
       <div className="row">
-        <span className="badge ok"><span className="dot ok" /> {connector?.name}</span>
+        {chainId !== target.id ? (
+          <button className="btn sm primary" disabled={switching} onClick={() => switchChain({ chainId: target.id })}>
+            Wrong network: switch to {target.name}
+          </button>
+        ) : (
+          <span className="badge ok"><span className="dot ok" /> {connector?.name}</span>
+        )}
         <span className="mono">{short(address)}</span>
         <button className="btn sm" onClick={() => disconnect()}>Disconnect</button>
       </div>

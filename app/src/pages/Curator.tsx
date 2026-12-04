@@ -32,7 +32,7 @@ import { encodeAbiParameters, keccak256, parseAbiParameters } from 'viem';
 import { api } from '../lib/api';
 import { useDeployment, useLedger, usePassport, useVault, useVaults } from '../lib/hooks';
 import { alpha, ago, bps, dateTime, ethUsdFromTick, fmt, pair, short, usd } from '../lib/format';
-import { Check, RangeBar, Sparkline, Stat, TierBadge, useToast, useTx, errorText } from '../components/ui';
+import { Check, RangeBar, Sparkline, Stat, TierBadge, useToast, useTx, errorText, useEnsureChain } from '../components/ui';
 import { ZodiacDesk } from './Zodiac';
 import { TrackRecord } from './Brevis';
 
@@ -54,6 +54,7 @@ function StrategyDesk({ vaultAddr }: { vaultAddr: string }) {
   const { data: v } = useVault(vaultAddr);
   const { data: block } = useBlock({ watch: true });
   const { signTypedDataAsync } = useSignTypedData();
+  const ensureChain = useEnsureChain();
   const toast = useToast();
   const { run, busy } = useTx();
   const [halfPct, setHalfPct] = useState(3);
@@ -101,6 +102,7 @@ function StrategyDesk({ vaultAddr }: { vaultAddr: string }) {
   const sign = async () => {
     const i = { ...intent, nonce: randomNonce() };
     try {
+      await ensureChain();
       const signature = await signTypedDataAsync({ domain: intentDomain(d.chainId, d.intentVerifier), types: INTENT_TYPES, primaryType: 'RebalanceIntent', message: i });
       const tipShares = tip ? parseUnits(tip, 18) : 0n;
       const tipSignature = tipShares > 0n
