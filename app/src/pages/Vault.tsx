@@ -86,7 +86,7 @@ function DepositPanel({ v }: { v: any }) {
     const amt1 = zapToken === 1 ? max1 : 0n;
     const t = zapToken === 0 ? p.t0 : p.t1;
     const al = (zapToken === 0 ? va0 : va1).data as bigint | undefined;
-    if ((al ?? 0n) < amt0 + amt1) await run(`Approve ${t.symbol}`, { address: t.address, abi: erc20Abi, functionName: 'approve', args: [v.address, maxUint256] });
+    if ((al ?? 0n) < amt0 + amt1) await run(`Approve ${t.symbol}`, { address: t.address, abi: erc20Abi, functionName: 'approve', args: [v.address, amt0 + amt1] });
     await run('Zap deposit', { address: v.address, abi: QorvexVaultAbi, functionName: 'zapDeposit', args: [amt0, amt1, 0n, address!] });
   };
 

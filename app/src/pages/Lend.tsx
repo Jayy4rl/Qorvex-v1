@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useAccount, useReadContract } from 'wagmi';
-import { encodeAbiParameters, erc20Abi, keccak256, maxUint256, parseAbiParameters, type Address } from 'viem';
+import { encodeAbiParameters, erc20Abi, keccak256, parseAbiParameters, type Address } from 'viem';
 import { CollateralOracleAbi, MorphoBlueAbi, QorvexVaultAbi, parseUnits } from '@qorvex/sdk';
 import { useDeployment } from '../lib/hooks';
 import { fmt, short } from '../lib/format';
@@ -76,7 +76,7 @@ function LendInner({ d, mp, id, address, run, busy, col, setCol, debt, setDebt }
               className="btn"
               disabled={!address || busy || borrowShares === 0n}
               onClick={async () => {
-                await run('Approve USDC', { address: d.usdc, abi: erc20Abi, functionName: 'approve', args: [d.morphoBlue, maxUint256] });
+                await run('Approve USDC', { address: d.usdc, abi: erc20Abi, functionName: 'approve', args: [d.morphoBlue, borrowed + borrowed / 100n + 1n] }); // debt plus 1% for interest accrued before the repay lands
                 await call('Repay all', 'repay', [mp, 0n, borrowShares, address, '0x']);
               }}
             >

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useAccount, useReadContract, useBlock } from 'wagmi';
 import { useQuery } from '@tanstack/react-query';
-import { erc20Abi, maxUint256, type Address } from 'viem';
+import { erc20Abi, type Address } from 'viem';
 import { ClassTokenAbi, HedgeModuleAbi, MandateVotingAbi, PassportAttesterAbi, QorvexRegistryAbi, QorvexVaultAbi, parseUnits } from '@qorvex/sdk';
 import { useDeployment } from '../lib/hooks';
 import { api } from '../lib/api';
@@ -55,7 +55,7 @@ export function ClassesPanel({ v }: { v: any }) {
     const x0 = parseUnits(a0 || '0', dec0);
     const x1 = parseUnits(a1 || '0', dec1);
     for (const [t, amt] of [[d.token0, x0], [d.token1, x1]] as const) {
-      if (amt > 0n) await run('Approve', { address: t, abi: erc20Abi, functionName: 'approve', args: [v.address, maxUint256] });
+      if (amt > 0n) await run('Approve', { address: t, abi: erc20Abi, functionName: 'approve', args: [v.address, amt] });
     }
     await run(`Deposit into ${CLASS_INFO[cur.id].name}`, { address: v.address, abi: QorvexVaultAbi, functionName: 'deposit', args: [x0, x1, 0n, cur.id, address] });
   };

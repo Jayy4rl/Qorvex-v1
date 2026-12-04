@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import { useAccount, usePublicClient, useSignTypedData, useBlock, useReadContract } from 'wagmi';
 import { useQuery } from '@tanstack/react-query';
-import { erc20Abi, maxUint256, type Address, type Hex } from 'viem';
+import { erc20Abi, type Address, type Hex } from 'viem';
 import {
   QorvexVaultAbi,
   QorvexRegistryAbi,
@@ -317,7 +317,9 @@ function Launch() {
   const create = async () => {
     const amt0 = parseUnits(bond0, p.t0.decimals);
     const amt1 = parseUnits(bond1, p.t1.decimals);
-    for (const t of [p.t0, p.t1]) await run(`Approve ${t.symbol}`, { address: t.address, abi: erc20Abi, functionName: 'approve', args: [d.factory, maxUint256] });
+    // Approve exactly the bond, not an unlimited allowance: wallets flag unlimited approvals to new contracts.
+    for (const [t, amt] of [[p.t0, amt0], [p.t1, amt1]] as const)
+      if (amt > 0n) await run(`Approve ${t.symbol}`, { address: t.address, abi: erc20Abi, functionName: 'approve', args: [d.factory, amt] });
     await run('Create vault', {
       address: d.factory,
       abi: VaultFactoryAbi,
