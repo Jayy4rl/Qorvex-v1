@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useState, type ReactNode } from 'react';
 import { useConfig } from 'wagmi';
-import { waitForTransactionReceipt, writeContract, simulateContract } from 'wagmi/actions';
+import { getAccount, switchChain, waitForTransactionReceipt, writeContract, simulateContract } from 'wagmi/actions';
 import { useQueryClient } from '@tanstack/react-query';
 import { BaseError, ContractFunctionRevertedError, type Abi, type Address } from 'viem';
 
@@ -104,17 +104,40 @@ export function errorText(e: unknown): string {
   return (e as Error)?.message ?? String(e);
 }
 
+/**
+ * Make sure the connected wallet is on the app's chain before it signs or sends anything.
+ * Without this, a wallet left on another network (e.g. Ethereum mainnet) would be asked to
+ * send the transaction there, to addresses that only exist on the deployment chain.
+ */
+export function useEnsureChain() {
+  const config = useConfig();
+  return useCallback(async () => {
+    const target = config.chains[0];
+    const { connector, status } = getAccount(config);
+    if (status !== 'connected' || !connector) return;
+    if ((await connector.getChainId()) === target.id) return;
+    try {
+      await switchChain(config, { chainId: target.id });
+    } catch (e) {
+      throw new Error(`Switch your wallet to ${target.name} to continue (${errorText(e)})`);
+    }
+  }, [config]);
+}
+
 /** Simulate, send and wait; reports progress and decoded revert reasons. */
 export function useTx() {
   const config = useConfig();
   const toast = useToast();
   const qc = useQueryClient();
+  const ensureChain = useEnsureChain();
   const [busy, setBusy] = useState(false);
   const run = useCallback(
     async (label: string, call: { address: Address; abi: Abi | readonly unknown[]; functionName: string; args?: readonly unknown[] }) => {
       setBusy(true);
       try {
-        const { request } = await simulateContract(config, call as any);
+        await ensureChain();
+        // Pinning chainId makes wagmi refuse to send if the wallet is on any other network.
+        const { request } = await simulateContract(config, { ...call, chainId: config.chains[0].id } as any);
         const hash = await writeContract(config, request as any);
         toast(`${label}: submitted`);
         const r = await waitForTransactionReceipt(config, { hash });
@@ -129,7 +152,7 @@ export function useTx() {
         setBusy(false);
       }
     },
-    [config, toast, qc],
+    [config, toast, qc, ensureChain],
   );
   return { run, busy };
 }

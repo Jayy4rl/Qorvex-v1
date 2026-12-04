@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useAccount, useReadContract } from 'wagmi';
-import { erc20Abi, maxUint256, type Address } from 'viem';
+import { erc20Abi, type Address } from 'viem';
 import { MigrationRouterAbi, getSqrtPriceAtTick, amountsForLiquidity, value, alignTick, parseUnits } from '@qorvex/sdk';
 import { useDeployment, useVaults } from '../lib/hooks';
 import { alpha, bps, ethUsdFromTick, fmt, pair, usd } from '../lib/format';
@@ -237,9 +237,9 @@ function NftMigrate({ npm, label }: { npm?: Address; label: string }) {
   const createDemoPosition = async () => {
     if (!npm || !target) return;
     await run('Create v3 pool', { address: npm, abi: NPM_ABI, functionName: 'createAndInitializePoolIfNecessary', args: [d.token0, d.token1, 500, target.sqrtPriceX96] });
-    for (const t of [p.t0, p.t1]) await run(`Approve ${t.symbol}`, { address: t.address, abi: erc20Abi, functionName: 'approve', args: [npm, maxUint256] });
     const c = alignTick(spot, 10);
     const [a0, a1] = d.wethIsToken0 ? [parseUnits('2', 18), parseUnits('6000', 6)] : [parseUnits('6000', 6), parseUnits('2', 18)];
+    for (const [t, amt] of [[p.t0, a0], [p.t1, a1]] as const) await run(`Approve ${t.symbol}`, { address: t.address, abi: erc20Abi, functionName: 'approve', args: [npm, amt] });
     await run('Mint v3 position', {
       address: npm,
       abi: NPM_ABI,

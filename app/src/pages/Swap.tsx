@@ -6,7 +6,7 @@ import { EXCLUSIVE_DUTCH_ORDER_WITNESS_TYPES, buildExactInOrder, parseUnits, per
 import { useDeployment, useVault, useVaults } from '../lib/hooks';
 import { api } from '../lib/api';
 import { ago, fmt, pair, short } from '../lib/format';
-import { useTx, useToast, errorText } from '../components/ui';
+import { useTx, useToast, errorText, useEnsureChain } from '../components/ui';
 
 /** Swap through UniswapX: the Qorvex filler crosses the order against a vault rebalance or routes it via the Qorvex pool. */
 export function Swap() {
@@ -17,6 +17,7 @@ export function Swap() {
   const toast = useToast();
   const qc = useQueryClient();
   const { signTypedDataAsync } = useSignTypedData();
+  const ensureChain = useEnsureChain();
   const { data: block } = useBlock({ watch: true });
   const { data: vaults } = useVaults();
   const { data: v } = useVault(vaults?.[0]?.address);
@@ -70,6 +71,7 @@ export function Swap() {
         inputEndAmount: order.input.endAmount,
         outputs: order.outputs,
       };
+      await ensureChain();
       const signature = await signTypedDataAsync({
         domain: permit2Domain(d.chainId, d.permit2),
         types: EXCLUSIVE_DUTCH_ORDER_WITNESS_TYPES,

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import { useAccount, usePublicClient, useSignTypedData, useBlock, useReadContract } from 'wagmi';
 import { useQuery } from '@tanstack/react-query';
-import { erc20Abi, maxUint256, type Address, type Hex } from 'viem';
+import { erc20Abi, type Address, type Hex } from 'viem';
 import {
   QorvexVaultAbi,
   QorvexRegistryAbi,
@@ -32,7 +32,7 @@ import { encodeAbiParameters, keccak256, parseAbiParameters } from 'viem';
 import { api } from '../lib/api';
 import { useDeployment, useLedger, usePassport, useVault, useVaults } from '../lib/hooks';
 import { alpha, ago, bps, dateTime, ethUsdFromTick, fmt, pair, short, usd } from '../lib/format';
-import { Check, RangeBar, Sparkline, Stat, TierBadge, useToast, useTx, errorText } from '../components/ui';
+import { Check, RangeBar, Sparkline, Stat, TierBadge, useToast, useTx, errorText, useEnsureChain } from '../components/ui';
 import { ZodiacDesk } from './Zodiac';
 import { TrackRecord } from './Brevis';
 
@@ -54,6 +54,7 @@ function StrategyDesk({ vaultAddr }: { vaultAddr: string }) {
   const { data: v } = useVault(vaultAddr);
   const { data: block } = useBlock({ watch: true });
   const { signTypedDataAsync } = useSignTypedData();
+  const ensureChain = useEnsureChain();
   const toast = useToast();
   const { run, busy } = useTx();
   const [halfPct, setHalfPct] = useState(3);
@@ -101,6 +102,7 @@ function StrategyDesk({ vaultAddr }: { vaultAddr: string }) {
   const sign = async () => {
     const i = { ...intent, nonce: randomNonce() };
     try {
+      await ensureChain();
       const signature = await signTypedDataAsync({ domain: intentDomain(d.chainId, d.intentVerifier), types: INTENT_TYPES, primaryType: 'RebalanceIntent', message: i });
       const tipShares = tip ? parseUnits(tip, 18) : 0n;
       const tipSignature = tipShares > 0n
@@ -315,7 +317,9 @@ function Launch() {
   const create = async () => {
     const amt0 = parseUnits(bond0, p.t0.decimals);
     const amt1 = parseUnits(bond1, p.t1.decimals);
-    for (const t of [p.t0, p.t1]) await run(`Approve ${t.symbol}`, { address: t.address, abi: erc20Abi, functionName: 'approve', args: [d.factory, maxUint256] });
+    // Approve exactly the bond, not an unlimited allowance: wallets flag unlimited approvals to new contracts.
+    for (const [t, amt] of [[p.t0, amt0], [p.t1, amt1]] as const)
+      if (amt > 0n) await run(`Approve ${t.symbol}`, { address: t.address, abi: erc20Abi, functionName: 'approve', args: [d.factory, amt] });
     await run('Create vault', {
       address: d.factory,
       abi: VaultFactoryAbi,

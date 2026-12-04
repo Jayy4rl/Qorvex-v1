@@ -6,7 +6,7 @@ import { erc20Abi, maxUint256, type Address } from 'viem';
 import { QorvexVaultAbi, PriceGuardAbi, parseUnits, value } from '@qorvex/sdk';
 import { useDeployment, useLedger, useVault, useVaultIntents } from '../lib/hooks';
 import { alpha, ago, bps, dateTime, ethUsdFromTick, fmt, pair, short, usd } from '../lib/format';
-import { RangeBar, Sparkline, Stat, TierBadge, useTx, useToast, errorText } from '../components/ui';
+import { RangeBar, Sparkline, Stat, TierBadge, useTx, useToast, errorText, useEnsureChain } from '../components/ui';
 import { api } from '../lib/api';
 import { ClassesPanel, MaintenancePanel, VotingPanel } from '../components/VaultExtras';
 
@@ -30,6 +30,7 @@ function DepositPanel({ v }: { v: any }) {
   const { run, busy } = useTx();
   const toast = useToast();
   const { signTypedDataAsync } = useSignTypedData();
+  const ensureChain = useEnsureChain();
   const [mode, setMode] = useState<'pro' | 'zap'>('pro');
   const [a0, setA0] = useState('1');
   const [a1, setA1] = useState('3000');
@@ -71,6 +72,7 @@ function DepositPanel({ v }: { v: any }) {
       deadline,
     };
     try {
+      await ensureChain();
       const sig = await signTypedDataAsync({ domain: { name: 'Permit2', chainId: d.chainId, verifyingContract: d.permit2 }, types: PERMIT2_TYPES, primaryType: 'PermitBatchTransferFrom', message: permit });
       const minShares = (q[0] * 995n) / 1000n;
       await run('Deposit', { address: v.address, abi: QorvexVaultAbi, functionName: 'depositWithPermit2', args: [max0, max1, minShares, 0, address!, permit, sig] });
@@ -84,7 +86,7 @@ function DepositPanel({ v }: { v: any }) {
     const amt1 = zapToken === 1 ? max1 : 0n;
     const t = zapToken === 0 ? p.t0 : p.t1;
     const al = (zapToken === 0 ? va0 : va1).data as bigint | undefined;
-    if ((al ?? 0n) < amt0 + amt1) await run(`Approve ${t.symbol}`, { address: t.address, abi: erc20Abi, functionName: 'approve', args: [v.address, maxUint256] });
+    if ((al ?? 0n) < amt0 + amt1) await run(`Approve ${t.symbol}`, { address: t.address, abi: erc20Abi, functionName: 'approve', args: [v.address, amt0 + amt1] });
     await run('Zap deposit', { address: v.address, abi: QorvexVaultAbi, functionName: 'zapDeposit', args: [amt0, amt1, 0n, address!] });
   };
 
